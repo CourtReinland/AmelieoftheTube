@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from f_method import CandidateF, sidecar_files
+import f_origin
 
 
 DIMENSIONS = 768
@@ -254,6 +255,7 @@ class MemoryRuntime:
         self.retry_gate = None
         self.on_auto_retry = None
         self._retry_due = {}
+        self._forgotten = set()        # event ids forget_speaker removed: an archive of one still in flight is dropped
         self._auto_retry_dispatched = 0
         self._retry_note = None   # (job file name, _last_error text) of the last scheduled retry
         # B: persist_gate() -> bool is set by the bridge (False while a turn is in flight). _ingested: (job
@@ -496,6 +498,83 @@ class MemoryRuntime:
             for lock in reversed(acquired):
                 lock.release()
 
+    def forget_speaker(self, account_id, *, timeout=5.0, event_ids=()):
+        """Forget one account (f_origin speaker id): its events, the facts read from them and their vectors,
+        and its job receipts and quarantine records, which hold the same words. When any of that was there, or
+        event_ids names turns of theirs, the query-embedding cache is emptied as well: a cached query can be a
+        person's own message. Otherwise only the cache items that name the account go (retrieve's speakers: a
+        turn of theirs searched with and then removed); an account she has nothing of leaves it alone. No model
+        calls; refuses active work like wipe(), after waiting up to `timeout` seconds. event_ids: the events of
+        their turns still in her history; one of them archived after this returns is dropped (a later turn of
+        theirs is kept)."""
+        account = str(account_id or "").strip()
+        if not account:
+            raise ValueError("an account id is required")
+        deadline = time.monotonic() + max(0.0, float(timeout or 0.0))
+        acquired = []
+        try:
+            for lock in (self._query_lock, self._worker_lock, self._lock):
+                remaining = deadline - time.monotonic()
+                if not (lock.acquire(timeout=remaining) if remaining > 0 else lock.acquire(blocking=False)):
+                    raise MemoryBusyError("Memory is busy retrieving or saving; wait for the current turn to finish")
+                acquired.append(lock)
+            self._require_ready()
+            if self._active_retrievals:
+                raise MemoryBusyError("Memory retrieval is still active; wait for the current turn to finish")
+            self.settle(force=True)
+
+            self._forgotten.update(event_ids)
+
+            def theirs(event):
+                return (f_origin.speaker(event) or {}).get("id") == account
+            gone = {event["id"] for event in self.model.events if theirs(event)}
+            files = 0
+            for folder in (self.jobs_dir, self.done_dir):
+                for path in list(folder.glob("*.json")) if folder.exists() else ():
+                    with contextlib.suppress(Exception):
+                        event = _read(path).get("event") or {}
+                        if theirs(event) or event.get("id") in gone:
+                            gone.add(event.get("id"))
+                            path.unlink()
+                            files += 1
+            for path in list((self.folder / "quarantine").glob("*.json")):
+                with contextlib.suppress(Exception):
+                    if gone.intersection(_read(path).get("source_ids") or ()):
+                        path.unlink()
+                        files += 1
+            before = len(self.model.records.get("facts", []))
+            if gone.intersection(e["id"] for e in self.model.events):
+                self.model = self.model.without(gone)
+                self.model.persist(self.state_path)
+            gone.discard(None)
+            queries = 0
+            if gone or files or event_ids:
+                # a cached query can be one of their messages (a turn of theirs in her history searched with its
+                # words, archived or not), or his short follow-up searched together with one of theirs
+                for path in list(self.queries_dir.glob("*.json")):
+                    path.unlink()
+                    queries += 1
+                self._query_blocked = set()
+            else:
+                # nothing else of theirs is left, but a turn of theirs that was searched with and then removed
+                # unprotected (a public place's is not remembered) can still be in the cache: its item names them
+                for path in list(self.queries_dir.glob("*.json")):
+                    try:
+                        theirs_too = account in (_read(path).get("speakers") or ())
+                    except (OSError, ValueError, AttributeError):
+                        theirs_too = False
+                    if theirs_too:
+                        path.unlink()
+                        self._query_blocked.discard(path.name)
+                        queries += 1
+            self._forgotten.update(gone)
+            return {"ok": True, "events": len(gone), "event_ids": sorted(gone),
+                    "facts": before - len(self.model.records.get("facts", [])),
+                    "files": files, "query_embeddings": queries}
+        finally:
+            for lock in reversed(acquired):
+                lock.release()
+
     # ───────── A: finished job files leave the live folder ─────────
     _TOTAL_KEYS = ("complete", "quarantined_facts", "attempts", "recovered")
 
@@ -698,6 +777,11 @@ class MemoryRuntime:
             raise TypeError("cue must be text")
         if cue.strip():
             result["cue"] = cue
+        # Who said it and who may be told (f_origin), so recall can keep a room's words in that room. An
+        # event without one is his, in his own company; one that cannot be read is nobody's company.
+        if "origin" in event and event["origin"] is not None:
+            origin = f_origin.parse(event["origin"])
+            result["origin"] = {"audience": origin["audience"], "speaker": origin["speaker"]}
         if not (result["user"].strip() or result["assistant"].strip()):
             raise ValueError("Empty conversation event")
         return result
@@ -710,6 +794,9 @@ class MemoryRuntime:
         path = self.jobs_dir / (ident + ".json")
         with self._lock:
             self._require_ready()
+            if public["id"] in self._forgotten:
+                # a turn of theirs built before forget_speaker ran and archived after it
+                return {"id": public["id"], "queued": False, "duplicate": False, "forgotten": True}
             if epoch is not None and epoch != self._wipes:
                 return {"id": public["id"], "queued": False, "duplicate": False, "wiped": True}
             existing = self.model.event_by_id.get(public["id"])
@@ -1008,17 +1095,25 @@ class MemoryRuntime:
                 return None
             return min(self._retry_due.values())
 
-    def _query_vector(self, query, epoch=None):
+    def _query_vector(self, query, epoch=None, speakers=()):
+        """The query's vector, from the cache or embedded once. speakers: the accounts (f_origin speaker ids) other
+        than his whose words the query holds; the cache item keeps them, so forget_speaker finds it."""
         if self.embed_fn is None or not query.strip():
             return None
         key = _digest({"query": query, "model": self.embedding_model, "dimensions": DIMENSIONS})
         path = self.queries_dir / (key + ".json")
+        speakers = sorted({str(s) for s in speakers or () if str(s or "").strip()})
         # Serialize cache misses so concurrent identical queries dispatch once.
         with self._query_lock:
             if epoch is not None and epoch != self._wipes:
                 return None             # a retrieval from before a wipe: nothing of it goes into the new cache
             if path.exists():
                 item = _read(path)
+                speakers = sorted(set(item.get("speakers") or ()) | set(speakers))
+                if speakers != sorted(item.get("speakers") or ()):
+                    # the same words searched again by someone else's turn: theirs as well now
+                    item["speakers"] = speakers
+                    _write(path, item)
                 if item.get("state") == "complete":
                     return item["vector"]
                 if item.get("state") == "received":
@@ -1034,6 +1129,8 @@ class MemoryRuntime:
                 # the embedder may well be back; success below clears the blocked mark
             item = {"state": "dispatching", "query": query, "started_at": _now(),
                     "model": self.embedding_model, "dimensions": DIMENSIONS}
+            if speakers:
+                item["speakers"] = speakers
             _write(path, item)
             try:
                 raw = self.embed_fn([query], "query")
@@ -1058,10 +1155,13 @@ class MemoryRuntime:
         """Render one retrieval's candidate packets at another budget (no API work)."""
         return CandidateF.render(packets, budget_chars)
 
-    def retrieve(self, query, exclude_ids=None, now=None, user_name="User", lang="zh"):
+    def retrieve(self, query, exclude_ids=None, now=None, user_name="User", lang="zh", audience=f_origin.OWNER,
+                 speakers=()):
         """One retrieval, rendered at this runtime's budget. exclude_ids: event ids still
         in the recent conversation window (dropped without backfill); now / user_name /
-        lang: natural-language rendering (perceived times against the caller's clock)."""
+        lang: natural-language rendering (perceived times against the caller's clock);
+        audience: the asking turn's (f_origin), whose recall is kept to its own audience;
+        speakers: the accounts other than his whose words the query holds (kept with its cached vector)."""
         if not isinstance(query, str):
             raise TypeError("query must be text")
         with self._lock:
@@ -1070,7 +1170,7 @@ class MemoryRuntime:
             self._active_retrievals += 1
             epoch = self._wipes
         try:
-            vector = None if empty else self._query_vector(query, epoch)
+            vector = None if empty else self._query_vector(query, epoch, speakers)
             with self._lock:
                 # Query vectors live in their own durable cache. Supply one for
                 # this retrieval only, preventing snapshot growth from searches.
@@ -1084,7 +1184,7 @@ class MemoryRuntime:
                     bundle = self.model.retrieve(query, budget_chars=self.budget_chars, now=now,
                                                  user_name=user_name, lang=lang, exclude_ids=exclude_ids,
                                                  fact_packets=self.fact_packets,
-                                                 event_candidates=self.event_candidates)
+                                                 event_candidates=self.event_candidates, audience=audience)
                 finally:
                     if previous is None:
                         queries.pop(query, None)

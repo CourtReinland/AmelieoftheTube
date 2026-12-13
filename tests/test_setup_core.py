@@ -525,6 +525,37 @@ def test_check_says_when_an_update_changed_a_requirements_file(checkout):
         core.ensure_env("brain", [], "cpu", argparse.Namespace(check=True, reinstall=False))
 
 
+def test_the_speech_environment_brings_discord_py_in_one_range_everywhere():
+    """The messengers service runs in the speech environment, so its requirements bring discord.py: the setup and
+    an update install it. messengers/requirements.txt (by hand) and requirements-dev.txt (the tests) name the same
+    range."""
+    import re
+    ranges = {rel: re.findall(r"^discord\.py(\S*)\s*$", (ROOT / rel).read_text("utf-8"), re.M)
+              for rel in ("speech/requirements.txt", "messengers/requirements.txt", "requirements-dev.txt")}
+    assert ranges == dict.fromkeys(ranges, [">=2.3,<3"])
+    assert "discord" in core.ENV_SPECS["speech"][3]
+
+
+def test_check_fails_while_discord_py_is_missing_although_the_requirements_file_is_unchanged(checkout, monkeypatch):
+    """What the Setup page and the service tell someone without discord.py to do is run Update_OpenAmika.bat. Its
+    check fails (and the update runs the setup, which installs it) also when speech/requirements.txt has not changed
+    since it was installed: the speech environment's import check includes discord."""
+    import argparse
+    py = core.env_python(core.ENVS / "speech")
+    py.parent.mkdir(parents=True)
+    py.write_bytes(b"")
+    (checkout / "speech").mkdir()
+    req = checkout / "speech" / "requirements.txt"
+    req.write_text((ROOT / "speech" / "requirements.txt").read_text("utf-8"), "utf-8")
+    (core.ENVS / "speech" / "openamika-requirements.sha256").write_text(core.digest(req), "utf-8")
+    # everything imports but discord.py, which is not installed (what the probe says of the modules it is given)
+    monkeypatch.setattr(core, "probe", lambda vpy, modules: {
+        "ok": {name: "1" for name in modules if name != "discord"},
+        "bad": {name: f"ModuleNotFoundError: No module named '{name}'" for name in modules if name == "discord"}})
+    with pytest.raises(core.SetupError, match="these do not import: discord"):
+        core.ensure_env("speech", [], "cpu", argparse.Namespace(check=True, reinstall=False))
+
+
 # ---- a model chosen in settings.json (not pinned): its weights fetched here, resumable ----------------------------
 def test_the_weight_files_are_the_ones_a_loader_reads():
     def f(name, size=10):

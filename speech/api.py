@@ -720,6 +720,31 @@ async def build_f_reset(request: Request):
         _wipe_in_progress = False
 
 
+@app.post("/api/build_f/forget")
+async def build_f_forget(request: Request):
+    """The Setup page's "Forget one person" (Danger zone): the brain forgets everything it kept from one Discord account,
+    its turns, the notes on them and its memories (brain/f_bridge.py, forget_person). There is no undo, so like the wipe
+    it needs the typed confirmation, and it answers a page on this PC only (pet_window.is_local): a phone or another
+    device on the Tailscale address cannot do it. Body {"account": "<digits>", "confirmation": "FORGET"}."""
+    client = getattr(request, "client", None)
+    if not pet_window.is_local(getattr(client, "host", None), request.headers):
+        raise HTTPException(status_code=403, detail="Forgetting a person works only on the PC OpenAmika runs on.")
+
+    def typed(payload):
+        """What goes to the brain: the id as the number it is and the typed word, nothing else of the body."""
+        account = payload.get("account")
+        account = account.strip() if isinstance(account, str) else ""
+        if not (account.isascii() and account.isdigit() and len(account) <= 20 and int(account) > 0):
+            raise HTTPException(status_code=400, detail="A Discord user id is digits only.")
+        if payload.get("confirmation") != "FORGET":
+            raise HTTPException(status_code=400, detail="Type FORGET to confirm.")
+        return {"account": str(int(account)), "confirmation": "FORGET"}
+
+    return await _build_f_control(request, "/api/build_f/forget", "forget-person",
+                                  ("ok", "events", "facts", "files", "query_embeddings", "turns", "reflection_notes",
+                                   "recalled_in", "provider_responses"), max_body=1024, timeout=30, precheck=typed)
+
+
 @app.get("/api/build_f/status")
 async def build_f_status():
     """Read one fixed, local brain status route; never starts an AI request."""
@@ -862,7 +887,8 @@ async def build_f_unlock(request: Request):
 
 @app.get("/api/build_f/conversation")
 async def build_f_conversation_get():
-    """How often she remarks on a silence (silence_remarks: off | rare | normal; config/build_f.json)."""
+    """How often she remarks on a silence (silence_remarks: off | rare | normal), whether she skips what she just said
+    (repeat_filter: true | false), her voice timeouts (config/build_f.json)."""
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as client:
             async with client.get(HANE_URL.rstrip("/") + "/api/build_f/conversation", allow_redirects=False) as response:
@@ -872,7 +898,7 @@ async def build_f_conversation_get():
         if not isinstance(payload, dict) or payload.get("ok") is not True:
             raise ValueError("Unexpected conversation settings")
         # (the field list is spelled out here: tests load this function on its own, without module constants)
-        return {key: payload.get(key) for key in ("ok", "silence_remarks", "choices", "interval_s",
+        return {key: payload.get(key) for key in ("ok", "silence_remarks", "choices", "interval_s", "repeat_filter",
                                                   "tts_first_audio_timeout_ms", "tts_sentence_timeout_ms")}
     except HTTPException:
         raise
@@ -884,17 +910,25 @@ async def build_f_conversation_get():
 async def build_f_conversation_set(request: Request):
     """A settings change only (no turn, no memory): allowed while she talks."""
     return await _build_f_control(request, "/api/build_f/conversation", "conversation",
-                                  ("ok", "silence_remarks", "choices", "interval_s", "tts_first_audio_timeout_ms",
-                                   "tts_sentence_timeout_ms"), check_busy=False)
+                                  ("ok", "silence_remarks", "choices", "interval_s", "repeat_filter",
+                                   "tts_first_audio_timeout_ms", "tts_sentence_timeout_ms"), check_busy=False)
 
 
 async def _build_f_control(request, route, action, allowed_fields, max_body=8192, check_busy=True, base=None,
-                           timeout=10, precheck=None):
-    """base: the service the control goes to (the brain unless given — the messengers service has its own API).
+                           timeout=10, precheck=None, gate=None, as_sent=False, down_words=None):
+    """down_words: (not reached, no answer in time), the words of a control whose page says what it knows instead of
+    "unconfirmed": a connection that was never made sent nothing; one that got no answer within `timeout` seconds
+    may still be applied ({timeout} is filled in).
+    base: the service the control goes to (the brain unless given — the messengers service has its own API).
     timeout: seconds for the brain's answer (a model detection probes several models; it takes longer).
     precheck: called with the parsed JSON body before anything is forwarded; it refuses by raising HTTPException
-    (the IoT safety statement gates use it). A refusal from the brain that carries a "code" reaches the page as
-    detail {code, message}."""
+    (the IoT safety statement gates use it), and a dict it returns is forwarded in place of the body (the forget
+    route sends only what it checked). A refusal from the brain that carries a "code" reaches the page as detail
+    {code, message}.
+    gate: None for the shared gate (_wipe_in_progress), which also holds her dialog and the pet routes while the
+    control runs; or a lock of its own, {"busy": bool, "message": str}, for controls that touch nothing of hers and
+    must not cut off her conversation while they wait (the "Text her" card's save and Test). as_sent: the body goes
+    on as the page sent it, not read and written again (JSON written again can be larger than the service accepts)."""
     global _wipe_in_progress
     expected_origin = f"{request.url.scheme}://{request.url.netloc}"
     if request.headers.get("origin") != expected_origin or request.headers.get("x-build-f-action") != action:
@@ -904,10 +938,16 @@ async def _build_f_control(request, route, action, allowed_fields, max_body=8192
     # check_busy=False: actions that touch nothing of hers (switching a plug) may run while she talks. The header
     # X-Build-F-Force: 1 is the page's model switch after Unlock: what she is saying keeps the model it started with.
     forced = request.headers.get("x-build-f-force") == "1"
-    if _wipe_in_progress or (check_busy and not forced and any(_build_f_session_busy(s) for s in list(_dialog_sessions))):
+    if gate is not None and gate["busy"]:
+        raise HTTPException(status_code=409, detail={"code": "busy", "message": gate["message"]})
+    if (gate is None and _wipe_in_progress) or (check_busy and not forced
+                                                and any(_build_f_session_busy(s) for s in list(_dialog_sessions))):
         raise HTTPException(status_code=409, detail={"code": "busy", "message": "Wait for Amika to finish speaking, "
                             "updating memory and applying service controls, or press Unlock (she stops what she is doing)."})
-    _wipe_in_progress = True
+    if gate is not None:
+        gate["busy"] = True
+    else:
+        _wipe_in_progress = True
     try:
         body = await request.body()
         if len(body) > max_body:
@@ -919,10 +959,12 @@ async def _build_f_control(request, route, action, allowed_fields, max_body=8192
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="A JSON object is required.")
         if precheck is not None:
-            precheck(payload)
+            checked = precheck(payload)
+            payload = checked if isinstance(checked, dict) else payload
+        sent = ({"data": body, "headers": {"X-Build-F-Action": action, "Content-Type": "application/json"}} if as_sent
+                else {"json": payload, "headers": {"X-Build-F-Action": action}})
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as client:
-            async with client.post((base or HANE_URL).rstrip("/") + route, json=payload,
-                                   headers={"X-Build-F-Action": action}, allow_redirects=False) as response:
+            async with client.post((base or HANE_URL).rstrip("/") + route, **sent, allow_redirects=False) as response:
                 result = await response.json()
                 if response.status in (400, 403, 409, 503):
                     message = (result.get("error", "Action was refused.") if isinstance(result, dict)
@@ -935,10 +977,17 @@ async def _build_f_control(request, route, action, allowed_fields, max_body=8192
         return {key: result.get(key) for key in allowed_fields}
     except HTTPException:
         raise
-    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
+        if down_words is not None and type(error).__name__ in ("ClientConnectorError", "ClientConnectorDNSError"):
+            raise HTTPException(status_code=503, detail=down_words[0]) from None
+        if down_words is not None and isinstance(error, asyncio.TimeoutError):
+            raise HTTPException(status_code=503, detail=down_words[1].format(timeout=timeout)) from None
         raise HTTPException(status_code=503, detail="The action's result is unconfirmed. Refresh status before retrying.") from None
     finally:
-        _wipe_in_progress = False
+        if gate is not None:
+            gate["busy"] = False
+        else:
+            _wipe_in_progress = False
 
 
 @app.post("/api/build_f/meter/reset")
@@ -1249,7 +1298,14 @@ async def preflight_report():
 
 
 MESSENGERS_URL = os.getenv("AMIKA_MESSENGERS_URL", "http://127.0.0.1:5215")
-_MESSENGER_FIELDS = ("ok", "discord", "telegram", "last_chat", "live", "brain", "light", "discord_library", "config_path")
+# the messengers status the Setup page's "Text her" card reads (a save's answer adds "saved"); a new top-level field
+# of messengers/service.py's status reaches the page only once it is named here
+_MESSENGER_FIELDS = ("ok", "sfx_emoji", "limits", "discord", "telegram", "last_chat", "live", "brain", "light",
+                     "discord_library", "config_path")
+# The "Text her" card's save and Test exclude each other and nothing else (_build_f_control's gate). Neither touches
+# her state, and Test waits for an advisor up to 30 s: under the shared gate her stage conversation would be cut off.
+_messengers_control = {"busy": False, "message": "Another change of the Text her card is still being applied. Try "
+                                                 "again in a moment."}
 
 
 @app.get("/api/build_f/messengers")
@@ -1272,9 +1328,47 @@ async def build_f_messengers():
 
 @app.post("/api/build_f/messengers")
 async def build_f_messengers_save(request: Request):
-    """Save bot tokens / allow-lists; the service restarts the bots that changed. Not her state: allowed while she talks."""
-    return await _build_f_control(request, "/api/config", "messengers", _MESSENGER_FIELDS, check_busy=False,
-                                  base=MESSENGERS_URL)
+    """Save the "Text her" settings, whole or not at all; the service restarts the bots that changed. Not her state:
+    allowed while she talks, under the card's own lock. A save with channels, budgets and a never-say list of 100
+    entries passes 8 KB; the body goes on as sent, and the service takes the same 65536 bytes."""
+    return await _build_f_control(request, "/api/config", "messengers", _MESSENGER_FIELDS + ("saved",), max_body=65536,
+                                  check_busy=False, base=MESSENGERS_URL, gate=_messengers_control, as_sent=True,
+                                  down_words=("The messengers service is not answering: nothing was saved.",
+                                              "The messengers service gave no answer within {timeout} s. The card "
+                                              "shows what is saved once it answers."))
+
+
+@app.get("/api/build_f/messengers/channels")
+async def build_f_messengers_channels():
+    """Her Discord bot's servers and the channels it can see (ids as strings), from the bot's cache in
+    messengers/service.py: the Setup page's channel lists. Read only; never polled by the page."""
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as client:
+            async with client.get(MESSENGERS_URL.rstrip("/") + "/api/channels", allow_redirects=False) as response:
+                if response.status != 200:
+                    raise HTTPException(status_code=503, detail="Her bot's channels cannot be listed now.")
+                payload = await response.json()
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            raise ValueError("Unexpected channel listing")
+        # (the field list is spelled out here: tests load this function on its own, without module constants). The
+        # service's "people" (handles and names of the allow-listed accounts) is left out: no page needs it.
+        return {key: payload.get(key) for key in ("ok", "connected", "servers")}
+    except HTTPException:
+        raise
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        raise HTTPException(status_code=503, detail="Her bot's channels cannot be listed now.") from None
+
+
+@app.post("/api/build_f/messengers/advisor_test")
+async def build_f_messengers_advisor_test(request: Request):
+    """The Setup page's Test: the saved advisor of chime-in or of the post check ({"use": "chime" | "post"}) is asked
+    one sample question by the messengers service, which waits up to its saved timeout (at most 30 s). It holds the
+    card's own lock, never the shared gate: her conversation goes on while it waits."""
+    return await _build_f_control(request, "/api/advisor_test", "messengers",
+                                  ("ok", "use", "advisor", "model", "answered", "ms", "why"), check_busy=False,
+                                  base=MESSENGERS_URL, timeout=35, gate=_messengers_control, as_sent=True,
+                                  down_words=("The messengers service is not answering: nothing was asked.",
+                                              "The messengers service gave no answer within {timeout} s."))
 
 
 @app.get("/api/tts_probe")

@@ -309,6 +309,12 @@ below are what they say.
    she said out loud and outputs only the calls she committed to. Each call must **quote your own
    words** that constitute the request; the brain verifies the quote against your text in code
    (punctuation- and space-insensitive). No quote, no call. Her inner thoughts are reference only.
+   Only your own words count. On Discord, once she knows which account is yours (Setup → Text her → **Your own
+   Discord user id**, or the only person on the allow list), the clerk does not run for a turn someone else wrote:
+   a friend in your server's channels can ask her, and she can answer, but nothing is handed to a helper. A turn
+   outside your company (a guest's DM, a companion bot, a channel open to everyone) does not even see the tools
+   block. On Telegram every id on the allow list counts as you, so list only yourself there; on Discord, while she
+   does not know which account is yours, every DM and every allow-listed person counts as you, as before.
    Injected turns (tool relays, cues) never run the clerk; an idle *open* turn runs it only against
    your most recent message (see *Health & open turns* below).
 4. **Agents work in the background.** `ask` returns a job id at once; the brain polls `status` every
@@ -474,7 +480,9 @@ the confirmed figure. The Use page's session cost shows confirmed plus estimated
 estimated. In MekaHime's own use one Hermes task took 55,000 to 740,000 tokens, about $0.03 to $0.45 on
 `z-ai/glm-5`. nanoMuse exposes no usage through its API, so its spend is not in the ledger; the
 OpenRouter key's own usage counter remains the only complete number. What an agent brings back (a web page summary, an email) enters her
-context for the relay and may be remembered like anything she said. The Tools page shows exactly
+context for the relay and may be remembered like anything she said. A Discord turn that is not your company (a
+channel open to everyone, a guest's DM, a companion bot) never gets the tools block and never starts a helper.
+The Tools page shows exactly
 what is enabled, every call with the words of yours that authorised it, and every job; the master
 switch removes everything from her context. `config/tools.json` holds the helpers' keys in plain text
 on your PC, and they stay in the brain: the Tools page gets each value that is or may be a key as

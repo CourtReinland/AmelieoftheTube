@@ -159,11 +159,12 @@ setups without an NVIDIA card), and about 40 GB of free disk.
 
 [linux-check](.github/workflows/linux-check.yml) installs and runs her on a fresh Ubuntu 24.04, a fresh Ubuntu 26.04
 and a fresh Arch Linux, each in a container on GitHub's machines, which have no GPU: both setups with `--cpu`, a start,
-her brain, ears, memory and messengers answering, her pages, a stop, a closed terminal and an update. A job of its own
-installs her [desktop pet](#desktop-pet-mode) the way its button does and opens her window on a virtual screen on
-Ubuntu 24.04 and on Ubuntu 26.04 (no real desktop, no Wayland, no microphone). It runs every week and after each change to her setup; the
-linux-check badge at the top shows its last run. Her voice server is installed there without her voice (a person
-accepts its license), and her CUDA builds have not been tested on Linux yet.
+her brain, ears, memory and messengers answering, a save of Text her from the Setup page (without a bot token), her
+pages, a stop, a closed terminal and an update. A job of its own installs her [desktop pet](#desktop-pet-mode) the
+way its button does and opens her window on a virtual screen on Ubuntu 24.04 and on Ubuntu 26.04 (no real desktop,
+no Wayland, no microphone). It runs every week and after each change to her setup; the linux-check badge at the top
+shows its last run. Her voice server is installed there without her voice (a person accepts its license), and her
+CUDA builds have not been tested on Linux yet.
 
 > **Windows-only: `Tailscale_Serve_OpenAmika.bat` and the smart home's `IoT\Setup_IoT_admin.bat`.** For your phone
 > on Linux, run `tailscale serve --bg --https=8447 http://127.0.0.1:53000` yourself (what the .bat does).
@@ -255,7 +256,12 @@ mapping is not answered). A reverse proxy of your own, or any other name, needs 
 `OPENAMIKA_ALLOWED_HOSTS` ([speech/README.md](speech/README.md) says how). A script of your own that posts to her
 Discord and Telegram service (port 5215) sends the header `X-Build-F-Action: messengers` and a JSON body, or it gets
 `403` or `415` ([docs/MESSENGERS.md](docs/MESSENGERS.md)). The Tools page shows her helpers' keys as
-`__OPENAMIKA_KEEP_SECRET__` (a save keeps them), and the diagnose zip leaves out what she heard and said.
+`__OPENAMIKA_KEEP_SECRET__` (a save keeps them), and the diagnose zip leaves out what she heard and said. For
+Discord, the update installs discord.py; with two or more accounts on her allow list, type your own at Setup → Text
+her → **Your own Discord user id**, or she cannot tell which of them is you. Listening in server channels, joining in
+and channels open to everyone are new there and off until you switch them on ([docs/MESSENGERS.md](docs/MESSENGERS.md)).
+Setup → You & Amika → "Skip what she just said" is new and on; off, she leaves out only her quick line said again
+word for word, as before.
 
 ## About her
 
@@ -333,13 +339,27 @@ supports Chinese, since her prompts are written in it (`llama3.3:70b`, for one, 
 | Your webcam (her eyes) | sees you only while you turn the camera on; a small model on your PC describes the picture, and only that description reaches her language model | the camera button on the Use page; `"vision": {"enabled": false}` in `settings.json` removes her eyes |
 | Your screen and your PC (browser, files, email drafts) | only through a helper, Hermes Agent or nanoMuse, when you ask her for an errand; risky steps wait for your OK | Tools page: the helper's switch (off until you set one up) |
 | Your smart home (Zigbee plugs) | switches only plugs you paired, only after you accepted the IoT safety statement | Tools page: the IoT switch; `IoT\Setup_IoT_admin.bat` is optional, only for this |
-| Discord and Telegram | text only, through your own bot on your own server; only user ids you allow reach her | Setup → Text her |
+| Discord and Telegram | text only, through your own bot; only the user ids you allow reach her, unless you open a Discord channel to everyone in it (off until you do) | Setup → Text her |
 
 Semi-Local, the text of what you say, her memories that the turn needs and her camera's description go to OpenRouter;
-your voice and the camera pictures stay on your PC. Fully Local (and without a helper), nothing leaves your PC.
+your voice and the camera pictures stay on your PC. Fully Local, without a helper and without a Discord or Telegram
+bot, nothing leaves your PC.
 Whether OpenRouter's providers may keep that text or train on it is set in your OpenRouter account's
 [privacy settings](https://openrouter.ai/settings/privacy). Each of her models uses one fixed provider: if your settings
 rule it out, that model's replies fail until you pick another model on Setup → Brain.
+
+With a Discord or Telegram bot, what people write to her and what she answers pass through that messenger, and each
+message she answers goes to her language model like your own words, on Discord with its writer's display name and
+handle (except a DM she takes for yours, and your own messages in a channel open to everyone). She can also listen in
+Discord server channels: the last lines of a channel (8 by default, with names and handles) go with her next answer
+there. With **Join in without being asked** on and her own model on a cloud provider, the
+channel's last few lines, names and handles included, go to that provider with every question it is asked. In a
+channel you open to everyone, anyone there can talk to her and every answer is paid from your model account; before
+an answer is posted, it and the message it replies to go to what checks her answers (her own model by default). Such
+a turn gets none of your talks with her, her memories of you, your name, your city, her clock or her helpers; nothing
+said there is kept in her memory unless you switch that on for the channel, and an answer with an entry of your
+**Never say there** list is not posted. She can still be talked into saying something you would not: read
+[Before a channel is open to everyone](docs/MESSENGERS.md#before-a-public-place-is-switched-on) first.
 
 To start her memory over later: Setup page → Danger zone → **Wipe memory**. She forgets every conversation and fact,
 and a backup stays in `memory_f\backups\`. If she is still talking, it waits a few seconds, then offers **Force
@@ -356,7 +376,8 @@ port, she moves to the next free one and her console shows the address): about a
 time. On your first visit she introduces herself and asks your name, your city and, if `brain\.env` has none yet,
 your OpenRouter key. Then press the power button and talk, or type. Click the page once so the browser lets her
 speak. When you go quiet she may say something, counted from the moment her voice stops; Setup → You & Amika →
-"When you go quiet" sets it to Normal, Rare or Off.
+"When you go quiet" sets it to Normal, Rare or Off. When what she would say only repeats what she just said, she
+leaves it out and stays quiet until you speak again (Setup → You & Amika → "Skip what she just said", on by default).
 
 The light at the top right of every page is her health: green means everything works; click it to see what is not.
 Double-click `Stop_OpenAmika.bat` (Linux: `./stop_openamika.sh`, or press Ctrl+C in her console) to stop her. To check
@@ -393,14 +414,19 @@ To update her: [Updating her](#updating-her-keeps-her-memory).
 | `Model selection is busy` on the Setup page | Press **Unlock** next to the message: she stops what she is doing, and the switch goes through. |
 | The console's brain row (or the Setup page's `brain start`) is red | The row says why: the port is taken, the environment is broken, the model does not fit, or the key is missing. |
 | A helper's card on the Tools page is red, or she says she cannot reach Hermes or nanoMuse | Run `envs\brain\Scripts\python.exe launch.py --check` (Linux: `envs/brain/bin/python launch.py --check`) and look at its `agent` and `hermes key` lines; every message and its fix is in [docs/TOOLS.md](docs/TOOLS.md#when-it-does-not-work). |
+| On Discord she takes you for a guest, or Setup → Text her says `She cannot tell which listed account is you` | Type your id into **Your own Discord user id** (Discord: Settings → Advanced → Developer Mode, then right-click your name → Copy User ID) and press **Save & connect**. |
+| Setup → Text her says `discord.py is missing: stop OpenAmika and run Update_OpenAmika.bat.` (Linux: `… run ./update_openamika.sh.`) | Do that. Or, with her stopped: `envs\speech\Scripts\python.exe -m pip install -r messengers\requirements.txt` (Linux: `envs/speech/bin/python -m pip install -r messengers/requirements.txt`). |
+| `Discord has not granted the Message Content Intent, so she hears @mentions only.` | Discord Developer Portal → your application → Bot → Privileged Gateway Intents → Message Content Intent → Save Changes, then press **Reconnect** on the card. |
+| A channel open to everyone shows `Closed: …` or `Switched itself off: …` | `Closed` says what is missing (your user id, her brain, what checks her answers): fix it and the channel opens. `Switched itself off`: read `logs\messengers.log`, then press **Switch back on** next to it. More in [docs/MESSENGERS.md](docs/MESSENGERS.md#if-something-goes-wrong). |
 
 Every part writes a log in `logs\`. For anything else, run `envs\brain\Scripts\python.exe launch.py --diagnose` (Linux:
 `envs/brain/bin/python launch.py --diagnose`): it
 writes one zip in `logs\` (the startup checks, the end of each log, your settings without keys, versions, free disk and
 GPU memory). Attach it when you ask on [Discord](https://discord.gg/mekahime) or open an
-[issue](https://github.com/zeekk0/OpenAmika/issues). The zip leaves out what she heard, what she said and what people
-wrote her, but a log can still hold personal details (names, places, folders): read it before you post it publicly, or
-send it privately. Using an AI coding agent? Point it at [README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md).
+[issue](https://github.com/zeekk0/OpenAmika/issues). The zip leaves out what she heard, what she said, what people
+wrote her and who they are on Discord or Telegram, and your never-say entries of four characters or more, but a log can
+still hold personal details (names, places, folders): read it before you post it publicly, or send it privately.
+Using an AI coding agent? Point it at [README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md).
 
 ## Optional add-ons
 
@@ -421,8 +447,11 @@ send it privately. Using an AI coding agent? Point it at [README_IF_YOU_ARE_AI_A
   off until you read and accept the IoT safety statement ([docs/IOT_DISCLAIMER.md](docs/IOT_DISCLAIMER.md)) on the
   Tools page. She runs on language models and can make mistakes: never connect heaters, locks, valves or anything
   that could cause harm.
-- **Text her** on Discord or Telegram ([docs/MESSENGERS.md](docs/MESSENGERS.md)). Her bot lives on your own Discord
-  server: the bot must share a server with you before a DM works.
+- **Text her** on Discord or Telegram ([docs/MESSENGERS.md](docs/MESSENGERS.md)), set on Setup → Text her. Her bot
+  lives on your own Discord server: the bot must share a server with you before a DM works. On Discord she can also
+  listen in server channels, join in by herself, and answer everyone in a channel you open to everyone; all of it is
+  off until you switch it on there. Discord needs discord.py: the setup installs it, and `Update_OpenAmika.bat`
+  (Linux: `./update_openamika.sh`) installs it again when it is missing. On Telegram she takes every id on the list for you, so list only yourself.
 - **Your phone**: `Tailscale_Serve_OpenAmika.bat` makes her reachable on your own devices over
   [Tailscale](https://tailscale.com) (Tailscale Serve over https; a mapping of your own over plain http is not
   answered, and Tailscale Funnel stays off for her port, see [speech/README.md](speech/README.md)). From a device

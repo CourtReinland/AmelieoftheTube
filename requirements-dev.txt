@@ -1,6 +1,8 @@
 # Running the offline test suite in the brain environment (some tests import speech-side modules):
 #   envs\brain\Scripts\python.exe -m pip install -r requirements-dev.txt
 #   envs\brain\Scripts\python.exe -m pytest tests -k "not live"
+# discord.py is here for the tests of the Discord bot (tests/test_messengers_*.py), which skip without it; the same
+# range as messengers/requirements.txt. Nothing connects to Discord: the tests stand in for it.
 pytest>=8
 numpy
 aiohttp>=3.9
@@ -13,3 +15,4 @@ httpx>=0.27
 uvicorn
 websockets
 websocket-client
+discord.py>=2.3,<3

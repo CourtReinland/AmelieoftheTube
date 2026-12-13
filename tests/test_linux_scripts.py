@@ -555,6 +555,44 @@ def test_update_that_puts_the_changes_back_ends_without_that_reminder(tmp_path):
     assert _git(her, "stash", "list") == "" and _git(her, "rev-parse", "HEAD") == _git(origin, "rev-parse", "HEAD")
 
 
+SETUP_LOGGER = """import json, os, sys
+with open(os.environ["OPENAMIKA_TEST_SETUP_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+sys.exit(1 if "--check" in sys.argv and os.environ.get("OPENAMIKA_TEST_CHECK_FAILS") else 0)
+"""
+
+
+@pytest.mark.parametrize("pulled", ["nothing new", "a package that does not import", "a changed requirements file"])
+def test_update_runs_the_core_setup_when_the_pull_needs_a_package(tmp_path, pulled):
+    """Update_OpenAmika.bat runs the core setup for real when its --check fails, which it does for a package that does
+    not import (discord.py, since the speech environment's import check names it) and for a requirements file that
+    changed since it was installed; the setup then installs the file (setup_core.ensure_env). update_openamika.sh does
+    the same, and runs the setup also when the pull changed a requirements file: the update that brings discord.py
+    into speech/requirements.txt installs it on Linux too."""
+    origin, her = _make_git_clone(tmp_path)
+    (her / "settings.json").write_text(json.dumps({"brain_python": sys.executable}), encoding="utf-8")
+    (origin / "scripts/setup_core.py").write_text(SETUP_LOGGER, encoding="utf-8")
+    if pulled == "a changed requirements file":
+        (origin / "speech").mkdir()
+        (origin / "speech/requirements.txt").write_text("aiohttp>=3.9\ndiscord.py>=2.3,<3\n", encoding="utf-8")
+    _git(origin, "add", "-A")
+    _git(origin, "commit", "-q", "-m", "an update")
+    fakes = tmp_path / "fakes"
+    fakes.mkdir()
+    fake_python(fakes / "python3.11", "3.11")          # the setup's own Python, with venv and ensurepip
+    log = tmp_path / "setup-runs.jsonl"
+    env = {**os.environ, "PATH": f"{fakes}{os.pathsep}{os.environ.get('PATH', '')}",
+           "OPENAMIKA_TEST_SETUP_LOG": str(log)}
+    env.pop("OPENAMIKA_TEST_CHECK_FAILS", None)
+    if pulled == "a package that does not import":
+        env["OPENAMIKA_TEST_CHECK_FAILS"] = "1"
+    result = run(her, "update_openamika.sh", env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Updated. Start her with ./start_openamika.sh." in result.stdout
+    runs = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert runs == ([["--check"]] if pulled == "nothing new" else [["--check"], ["--no-token-prompt"]])
+
+
 def test_update_names_gits_own_reason_when_git_refuses_the_folder(checkout):
     """Not a clone (the ZIP): the README's ZIP steps. A clone git will not read (one that belongs to another user, a
     damaged one): git's own words, which name the fix, instead of "not a git clone"."""

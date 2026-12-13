@@ -123,9 +123,10 @@ PYTHON_NEEDED = ("OpenAmika needs Python 3.11 (3.12 works too): install 3.11 fro
 ENV_SPECS = {
     "brain": ("brain", "brain/requirements.txt", (),
               ["flask", "flask_socketio", "socketio", "requests", "dotenv", "numpy", "mcp", "google.genai", "tzdata"]),
+    # discord: the messengers service runs here; a missing or damaged discord.py is installed again (Update_OpenAmika)
     "speech": ("speech", "speech/requirements.txt", ("torch", "torchaudio"),
                ["torch", "torchaudio", "soundfile", "numpy", "fastapi", "uvicorn", "funasr", "modelscope", "silero_vad",
-                "socketio", "aiohttp", "multipart"]),
+                "socketio", "aiohttp", "multipart", "discord"]),
     "memory": ("embed", "brain/requirements-embedder.txt", ("torch",),
                ["torch", "sentence_transformers", "transformers", "huggingface_hub"]),
     "vision": ("vision", "vision/requirements.txt", ("torch", "torchvision"),

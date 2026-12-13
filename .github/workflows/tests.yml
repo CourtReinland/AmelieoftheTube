@@ -21,7 +21,9 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # 110 tests (the Use page, and the Setup page with the Text her card at five window sizes): about 40 s on a
+    # desktop, besides installing Chromium
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: tests/browser
@@ -40,6 +42,7 @@ jobs:
       - name: Install Chromium and system dependencies
         if: runner.os == 'Linux'
         run: pnpm exec playwright install --with-deps chromium
+      # tests/browser/package.json: node --test use-page.test.cjs setup-page.test.cjs
       - run: pnpm test
 
   offline:
@@ -48,7 +51,9 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # about 2,300 tests: some 10 minutes on a Windows desktop (twice what they were before the Discord series), more
+    # on a runner
+    timeout-minutes: 60
     env:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -62,6 +67,8 @@ jobs:
             brain/requirements.txt
             requirements-dev.txt
       - name: Install the brain and test dependencies
+        # requirements-dev.txt brings discord.py, so the tests of her Discord bot run (they skip without it); nothing
+        # connects to Discord, the tests stand in for it
         run: python -m pip install -r brain/requirements.txt -r requirements-dev.txt
       - name: Shell scripts (shellcheck, errors only)
         # a parse error, or a script saved with Windows line endings (SC1017), stops a Linux script before it runs

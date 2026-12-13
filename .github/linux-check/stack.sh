@@ -130,7 +130,8 @@ finish() {
             printf -- '- **Her voice, her Live2D model and the paper doll**: one license (personal use, 18+) covers them, and this run did not accept it (run the workflow with voice: full). Her voice server'"'"'s install was tested; without her voice it is not hers, so its rows are not counted.\n'
             printf -- '- **A browser**: there is no display. Her pages and their files were fetched, not rendered; the microphone, the stage and the sounds were not used (tests.yml'"'"'s browser job renders the pages in Chromium).\n'
         fi
-        printf -- '- **Discord, Telegram, Hermes, nanoMuse, the smart home**: none is set up here.\n'
+        printf -- '- **Discord and Telegram on a real bot**: no token here. discord.py in her speech environment, `launch.py --check` with Discord switched on, the messengers service'"'"'s status and a save from the Setup page were checked; no bot connected, and no message was sent or answered.\n'
+        printf -- '- **Hermes, nanoMuse, the smart home**: none is set up here.\n'
         printf -- '- **A terminal window on a desktop**: she ran in a pseudo-terminal (her dashboard drew there, and closing it sent SIGHUP), and Ctrl+C was sent as SIGINT to her process group, as a terminal does; no terminal emulator, desktop session or login manager was used.\n'
         printf -- '- **A desktop installation**: this was a fresh %s container on GitHub'"'"'s Ubuntu runner (its kernel), with the README'"'"'s packages and no compiler; a desktop has more installed.\n' "${os_name:-Linux}"
     } >"$out/summary.md"
@@ -225,6 +226,10 @@ from_text=
 [[ $want_from == uv ]] && from_text=", uv's"
 [[ $want_from == apt ]] && from_text=", the system's"
 row "core setup" "ok" "$(took), from another folder; settings.json: envs/<name>/bin/python as written, CPU${want_python:+; Python $want_python$from_text}"
+# Discord (Setup → Text her) needs discord.py where the messengers service runs: speech/requirements.txt brings it
+run discord-py in_dir "$install" envs/speech/bin/python -I -c 'import discord; print("discord.py", discord.__version__)' </dev/null
+((rc == 0)) || fail "envs/speech/bin/python cannot import discord.py after the setup (discord-py.txt)"
+row "discord.py" "ok" "$(tail -n 1 "$out/discord-py.txt") imports in envs/speech/bin/python, where the messengers service runs (speech/requirements.txt)"
 end_step
 
 step "core setup, run again"
@@ -310,6 +315,18 @@ if [[ $voice == full ]]; then
         fail "launch.py --check does not find her voice, her Live2D model and the paper doll (licensed-check.txt)"
     row "her voice, Live2D model and paper doll" "ok" "launch.py --check finds each: $(head -n 1 "$out/licensed-check.txt")"
 fi
+# With Discord switched on and a token in config/messengers.json the check also asks envs/speech for discord.py, and
+# a missing one is a warning row of its own ("speech_python discord.py"). The token is a stand-in for this check
+# only: --check starts nothing, so nothing sends it, and the file goes again before her first start.
+[[ ! -e $install/config/messengers.json ]] || fail "config/messengers.json is there before anything saved it"
+printf '%s\n' '{"discord": {"enabled": true, "token": "linux-check stand-in, never sent"}}' >"$install/config/messengers.json"
+run preflight-discord in_dir "$install" envs/brain/bin/python launch.py --check </dev/null
+rm -f -- "$install/config/messengers.json"
+cp "$install/logs/preflight.json" "$out/preflight-discord.json" || fail "launch.py --check with Discord on wrote no logs/preflight.json (exit $rc)"
+probe preflight "$out/preflight-discord.json" check "$voice" || fail "launch.py --check with Discord on: a row is not as expected"
+probe absent "$out/preflight-discord.json" 'speech_python discord.py' ||
+    fail "launch.py --check with Discord on warns that envs/speech has no discord.py (preflight-discord.txt)"
+row "launch.py --check with Discord on" "ok" "exit $rc; speech_python imports OK, and no \"speech_python discord.py\" warning (Discord on with a stand-in token for this check only)"
 "$py" -I "$probe" hold "$messengers_port" "$out/hold.ready" &      # another program on her messengers port
 holder=$!
 for _ in $(seq 100); do [[ -s $out/hold.ready ]] && break; sleep 0.1; done
@@ -387,6 +404,40 @@ row "health" "ok" "brain $brain_port, speech $chat_port (no CUDA), messengers $m
 # for a part only when its start failed. That each part is up is what the health row above checked.
 row "the launcher's own report" "ok" "/api/preflight (her Setup page's lights): her environments, files and clock OK, and no row of a core part whose start failed"
 row "her voice server" "$([[ $voice == full ]] && echo ok || echo 'not tested')" "$tts_state"
+end_step
+
+step "Text her: the messengers service as the Setup page reads it, and a save from the page"
+# A channel open to everyone needs a brain that keeps audiences apart: its health lists "origin" in its features,
+# and the messengers service reads them once linked (public_ready.brain in its status), a moment after its health
+# says the link is up.
+probe has "$out/http/first-brain.json" features origin || fail "her brain's health does not list the feature \"origin\""
+tries=0
+while :; do
+    curl -fsS --max-time 30 -o "$out/http/messengers-status.json" "http://127.0.0.1:$messengers_port/api/status" ||
+        fail "the messengers service's status (/api/status) does not answer at $messengers_port"
+    probe json "$out/http/messengers-status.json" live.discord.public_ready.brain=True >/dev/null && break
+    tries=$((tries + 1))
+    ((tries < 30)) || fail "the messengers service did not read her brain's features in 60 s (http/messengers-status.json)"
+    sleep 2
+done
+probe json "$out/http/messengers-status.json" ok=True brain=True discord_library=True discord.enabled=False \
+    discord.token_present=False live.discord.enabled=False live.discord.connected=False telegram.token_present=False ||
+    fail "the messengers service's status is not as expected (http/messengers-status.json)"
+row "the messengers service" "ok" "/api/status: its brain linked, with \"origin\" in the brain's features (public_ready.brain); discord.py importable (discord_library); Discord off and no token, nor one for Telegram"
+# The Setup page's save of Text her, sent as the page sends it: through the gateway, with the page's Origin, the
+# header X-Build-F-Action: messengers and a JSON body. No token: one setting, her sounds as emoji, which no bot uses
+# here. config/messengers.json holds the bots' tokens and the never-say list: it is made readable by her user only.
+[[ ! -e $install/config/messengers.json ]] || fail "config/messengers.json is there before the first save"
+meta=$(curl -sS --max-time 60 -o "$out/http/messengers-save.json" -w '%{http_code}' \
+    -H "Origin: http://127.0.0.1:$chat_port" -H 'Content-Type: application/json' -H 'X-Build-F-Action: messengers' \
+    --data '{"sfx_emoji": true}' "http://127.0.0.1:$chat_port/api/build_f/messengers") ||
+    fail "the gateway's /api/build_f/messengers did not answer"
+[[ $meta == 200 ]] || fail "the Setup page's save of Text her answered $meta: $(head -c 300 "$out/http/messengers-save.json")"
+probe json "$out/http/messengers-save.json" ok=True sfx_emoji=True discord.token_present=False saved.restarted=[] ||
+    fail "the save's answer is not as expected (http/messengers-save.json)"
+probe mode "$install/config/messengers.json" 600 ||
+    fail "config/messengers.json, saved from the Setup page, can be read by others than her user"
+row "Text her, saved from the Setup page" "ok" "POST /api/build_f/messengers through the gateway (Origin, X-Build-F-Action: messengers, JSON), no token: saved, no bot started, and config/messengers.json made with mode 600 (her user only)"
 end_step
 
 step "her pages and what they load"

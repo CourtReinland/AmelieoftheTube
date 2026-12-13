@@ -175,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File scripts\update_once.ps1
 4. **STEP 4 — 在新文件夹里运行安装**：在新文件夹里做安装的 STEP 4 和 STEP 5。第二次会快一些。
 5. **STEP 5 — 从新文件夹启动她。** 她可能会再问一次你的名字和城市，但她的记忆都在。确认她还记得你之后，再删除旧文件夹。
 
-**更新后有什么不同。** 她的页面在这台电脑上通过 `localhost` 和 `127.0.0.1` 打开，在 Tailscale 上通过 https 的 Tailscale Serve 打开（`Tailscale_Serve_OpenAmika.bat` 就是这样设置的；用 `tailscale serve --http` 建立的映射不会得到响应）。通过你自己的反向代理或其他名字打开，需要把那个名字写进 `OPENAMIKA_ALLOWED_HOSTS`（写法见 [speech/README.md](speech/README.md)）。向她的 Discord / Telegram 服务（端口 5215）发送 POST 的自写脚本，要带上请求头 `X-Build-F-Action: messengers` 和 JSON 请求体，否则会得到 `403` 或 `415`（见 [docs/MESSENGERS.md](docs/MESSENGERS.md)）。Tools 页面把帮手的密钥显示为 `__OPENAMIKA_KEEP_SECRET__`（保存时密钥保持不变），诊断 zip 里不含她听到的话和她说的话。
+**更新后有什么不同。** 她的页面在这台电脑上通过 `localhost` 和 `127.0.0.1` 打开，在 Tailscale 上通过 https 的 Tailscale Serve 打开（`Tailscale_Serve_OpenAmika.bat` 就是这样设置的；用 `tailscale serve --http` 建立的映射不会得到响应）。通过你自己的反向代理或其他名字打开，需要把那个名字写进 `OPENAMIKA_ALLOWED_HOSTS`（写法见 [speech/README.md](speech/README.md)）。向她的 Discord / Telegram 服务（端口 5215）发送 POST 的自写脚本，要带上请求头 `X-Build-F-Action: messengers` 和 JSON 请求体，否则会得到 `403` 或 `415`（见 [docs/MESSENGERS.md](docs/MESSENGERS.md)）。Tools 页面把帮手的密钥显示为 `__OPENAMIKA_KEEP_SECRET__`（保存时密钥保持不变），诊断 zip 里不含她听到的话和她说的话。Discord 方面：更新会装好 discord.py；允许名单里有两个以上账号时，请在 Setup → Text her → **Your own Discord user id** 里填你自己的 ID，否则她分不清哪个是你。旁听服务器频道、主动插话和向所有人开放的频道都是新功能，打开之前都是关闭的（[docs/MESSENGERS.md](docs/MESSENGERS.md)）。Setup → You & Amika →「Skip what she just said」是新的，默认开启；关掉时，她只去掉逐字重复的那句脱口而出的话，和以前一样。
 
 > 💖 如果 Amika 让你的一天变得更美好，就在 [GitHub](https://github.com/zeekk0/OpenAmika) 上给我们点个 ⭐ 吧——这能帮更多人找到她！· 支持本项目：https://www.mekahime.com/donate
 
@@ -216,7 +216,7 @@ envs\brain\Scripts\python.exe scripts\setup_tts.py                   # 她的声
 
 ## 和她聊天
 
-双击 OpenAmika 文件夹里的 `Start_OpenAmika.bat`（在 PowerShell 里运行 `.\Start_OpenAmika.bat`）。它会打开一个控制台窗口并启动她的全部组件；准备就绪后，浏览器会打开 **http://localhost:53000**（大约一分钟，第一次会多几分钟）。第一次打开时，她会先做自我介绍，问你的名字和所在城市；如果 `brain\.env` 里还没有密钥，也会请你填入 OpenRouter 密钥。之后按下电源按钮就可以和她说话，或者打字。请先在页面上点击一次，浏览器才会允许她发出声音。你一直不说话时，她可能会主动开口，从她的声音停下那一刻开始计时；在 Setup → You & Amika →「When you go quiet」里可以选 Normal、Rare 或 Off。
+双击 OpenAmika 文件夹里的 `Start_OpenAmika.bat`（在 PowerShell 里运行 `.\Start_OpenAmika.bat`）。它会打开一个控制台窗口并启动她的全部组件；准备就绪后，浏览器会打开 **http://localhost:53000**（大约一分钟，第一次会多几分钟）。第一次打开时，她会先做自我介绍，问你的名字和所在城市；如果 `brain\.env` 里还没有密钥，也会请你填入 OpenRouter 密钥。之后按下电源按钮就可以和她说话，或者打字。请先在页面上点击一次，浏览器才会允许她发出声音。你一直不说话时，她可能会主动开口，从她的声音停下那一刻开始计时；在 Setup → You & Amika →「When you go quiet」里可以选 Normal、Rare 或 Off。如果她要说的话只是在重复她刚说过的，她就不说，一直等到你再开口（Setup → You & Amika →「Skip what she just said」，默认开启）。
 
 每个页面右上角的指示灯显示她的状态：绿色表示一切正常，点击它可以查看哪里有问题。双击 `Stop_OpenAmika.bat`（或在她的控制台里按 Ctrl+C）停止她。如果想在不启动任何东西的情况下检查一遍，运行 `envs\brain\Scripts\python.exe launch.py --check`：最后会显示 `result: ready`，或者列出需要修复的地方。
 
@@ -244,15 +244,19 @@ envs\brain\Scripts\python.exe scripts\setup_tts.py                   # 她的声
 | Setup 页面提示 `Model selection is busy` | 点消息旁边的 **Unlock**：她会停下正在做的事，切换就能完成。 |
 | 控制台里 brain 那一行（或 Setup 页面的 `brain start`）是红色 | 那一行会写明原因：端口被占用、环境损坏、模型放不下，或者缺少密钥。 |
 | Tools 页面上帮手的卡片是红色的，或者她说联系不上 Hermes 或 nanoMuse | 运行 `envs\brain\Scripts\python.exe launch.py --check`，看 `agent` 和 `hermes key` 那几行；每条信息的含义和解决方法见 [docs/TOOLS.md](docs/TOOLS.md#when-it-does-not-work)。 |
+| 在 Discord 上她把你当成客人，或者 Setup → Text her 显示 `She cannot tell which listed account is you` | 在 **Your own Discord user id** 里填你自己的 ID（Discord：用户设置 → 高级 → 开发者模式，然后右键你的名字 → 复制用户 ID），再按 **Save & connect**。 |
+| Setup → Text her 显示 `discord.py is missing: stop OpenAmika and run Update_OpenAmika.bat.`（Linux：`… run ./update_openamika.sh.`） | 照做即可。或者在她停止时运行：`envs\speech\Scripts\python.exe -m pip install -r messengers\requirements.txt`（Linux：`envs/speech/bin/python -m pip install -r messengers/requirements.txt`）。 |
+| `Discord has not granted the Message Content Intent, so she hears @mentions only.` | Discord Developer Portal → 你的应用 → Bot → Privileged Gateway Intents → Message Content Intent → Save Changes，然后在卡片上按 **Reconnect**。 |
+| 向所有人开放的频道显示 `Closed: …` 或 `Switched itself off: …` | `Closed` 后面写着缺了什么（你的用户 ID、她的大脑、检查她回复的模型）：补上后频道就会打开。`Switched itself off`：先看 `logs\messengers.log`，再按旁边的 **Switch back on**。更多见 [docs/MESSENGERS.md](docs/MESSENGERS.md#if-something-goes-wrong)。 |
 
-每个组件的日志都在 `logs\` 里。其他问题请先运行 `envs\brain\Scripts\python.exe launch.py --diagnose`：它会在 `logs\` 里生成一个 zip（启动检查、每个日志的末尾、去掉密钥的设置、版本、剩余磁盘和显存），提问时附上它，可以到 [Discord](https://discord.gg/mekahime) 提问，或提交 [issue](https://github.com/zeekk0/OpenAmika/issues)。zip 里不含她听到的话、她说的话和别人发给她的消息，但日志里仍可能有名字、地点、文件夹等个人信息：公开发布前请先看一遍，或者私下发送。如果你在用 AI 编程助手，请让它阅读 [README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md)。
+每个组件的日志都在 `logs\` 里。其他问题请先运行 `envs\brain\Scripts\python.exe launch.py --diagnose`：它会在 `logs\` 里生成一个 zip（启动检查、每个日志的末尾、去掉密钥的设置、版本、剩余磁盘和显存），提问时附上它，可以到 [Discord](https://discord.gg/mekahime) 提问，或提交 [issue](https://github.com/zeekk0/OpenAmika/issues)。zip 里不含她听到的话、她说的话、别人发给她的消息、Discord 和 Telegram 上发消息的人是谁，以及你的 never-say 名单里四个字符以上的条目，但日志里仍可能有名字、地点、文件夹等个人信息：公开发布前请先看一遍，或者私下发送。如果你在用 AI 编程助手，请让它阅读 [README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md)。
 
 ## 可选功能
 
 - **完全本地运行**：安装 [Ollama](https://ollama.com)，运行 `ollama pull gemma3:27b`（17 GB；也可以用其他 27B 及以上的模型，见[用哪种语言模型？](#用哪种语言模型)），然后在 Setup 页面选择 Brain → Ollama → Detect models → Use this model。不需要密钥。如果 Ollama 运行在另一台电脑上，请在按 Detect models 之前先填写它的地址。
 - **她的帮手**：Hermes Agent 或 nanoMuse 替她跑腿，纸娃娃在舞台上站在她身边（[见下文](#她的帮手hermes-和-nanomuse)）。其他 MCP 服务器也可以在 Tools 页面使用（[docs/TOOLS.md](docs/TOOLS.md)）。
 - **智能家居**：她可以开关的 Zigbee 插座（[IoT/README.md](IoT/README.md)）。在你于 Tools 页面阅读并接受 IoT 安全声明（[docs/IOT_DISCLAIMER.md](docs/IOT_DISCLAIMER.md)）之前，它始终关闭。她运行在大语言模型之上，可能出错：绝对不要连接取暖器、门锁、阀门或任何可能造成危险的设备。
-- **用文字找她**：通过 Discord 或 Telegram（[docs/MESSENGERS.md](docs/MESSENGERS.md)）。
+- **用文字找她**：通过 Discord 或 Telegram（[docs/MESSENGERS.md](docs/MESSENGERS.md)），在 Setup → Text her 里设置。只有你允许的用户 ID 能找到她；在 Telegram 上，名单里的每个 ID 她都当成你，所以只写你自己。在 Discord 上她还可以旁听服务器频道、主动插话，或者在你向所有人开放的频道里回应每个人；这些在你打开之前都是关闭的。她回复的每条消息都会像你说的话一样发给她的语言模型，在 Discord 上还附上发消息的人的显示名和账号（她当成是你发的私信，以及你自己在向所有人开放的频道里发的消息除外）；开了主动插话、她用的又是云端模型时，频道里最近几条消息（连同名字和账号）每问一次就发给那家服务商一次。在向所有人开放的频道里，她的每次回复都从你的模型账户里扣费；这样的对话看不到你和她的其他对话、她对你的记忆、你的名字和城市、她的时钟，也用不了她的帮手。打开之前请先读 [docs/MESSENGERS.md](docs/MESSENGERS.md#before-a-public-place-is-switched-on)。Discord 需要 discord.py：安装时会装好它，缺了的话 `Update_OpenAmika.bat`（Linux：`./update_openamika.sh`）会重新装上。
 - **用手机访问**：`Tailscale_Serve_OpenAmika.bat` 可以让你通过 [Tailscale](https://tailscale.com) 在自己的设备上访问她（https 的 Tailscale Serve；你自己建立的纯 http 映射不会得到响应；她的端口请保持 Tailscale Funnel 关闭，见 [speech/README.md](speech/README.md)）。在那些设备上不能设置、测试或启动她的帮手（请在这台电脑上操作）；她的页面上的其他功能都可以使用，包括接受智能家居安全声明和批准帮手的请求，这两项都可能启动已在这台电脑上设置好的帮手。
 
 ## 她的帮手：Hermes 和 nanoMuse

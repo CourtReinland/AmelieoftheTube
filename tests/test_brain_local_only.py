@@ -520,7 +520,9 @@ def test_the_brain_itself_is_wired_this_way(tmp_path):
     for path, statuses in result["deleted"].items():
         assert statuses == [404, 404], path
     # her own programs are still served, Socket.IO over WebSocket only, and nothing answers with CORS
-    assert result["health"] == [200, {"app": "OpenAmika", "component": "brain", "status": "ok"}, None]
+    # and the health answer says it keeps audiences apart (the messengers open a public channel only then)
+    assert result["health"] == [200, {"app": "OpenAmika", "component": "brain", "status": "ok",
+                                      "features": ["origin"]}, None]
     assert result["transports"] == ["websocket"]
     for query, (status, body, cors) in result["polling"].items():
         assert status == 400 and not body.startswith(("0{", "___eio")) and cors == [], query

@@ -25,11 +25,12 @@ If you publish your own app or content built with the Cubism SDK, read Live2D's 
 | SenseVoiceSmall model files (`iic/SenseVoiceSmall`) | `scripts/download_sensevoice.py` → `speech/models/` | FunASR Model Open Source License Agreement |
 | Silero VAD | `pip install silero-vad` (speech env) | MIT |
 | FunASR, ModelScope | pip (speech env) | MIT / Apache-2.0 |
+| discord.py (Discord in "Text her") | pip (speech env, `speech/requirements.txt`) | MIT, (c) 2015-present Rapptz |
 | BAAI/bge-m3 (memory embeddings) | `brain/embed_server.py`, Hugging Face cache | MIT |
 | Qwen/Qwen3-VL-2B-Instruct, Qwen3-VL-4B-Instruct (optional vision) | `vision/vlm_service.py`, Hugging Face cache | Apache-2.0 |
 | Qwen/Qwen2.5-VL-3B-Instruct (optional vision) | same | Qwen Research License (non-commercial); check the model card |
 | HuggingFaceTB/SmolVLM2 (optional vision) | same | Apache-2.0 |
-| Any LLM you pick (OpenRouter, Alibaba Model Studio, Ollama) | at run time | the provider's / model's own terms |
+| Any LLM you pick (OpenRouter, Alibaba Model Studio, Ollama, a decision server of your own for "Text her") | at run time | the provider's / model's own terms |
 | pywebview (her desktop pet window, Windows and Linux) | the Use page's **Install and open**, or `pip install -r brain/requirements-pet.txt` (brain env) | BSD-3-Clause |
 | pythonnet (Windows, pulled in by pywebview) | same | MIT |
 | PyQt6 and PyQt6-WebEngine (her desktop pet window on Linux) | same, Linux only | GPL-3.0-only (or Riverbank Computing's commercial license) |

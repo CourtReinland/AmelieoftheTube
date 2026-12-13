@@ -27,6 +27,18 @@ Start Port    End Port
 """
 
 
+def test_a_launcher_line_a_test_causes_never_lands_in_the_checkout_s_own_log():
+    """The suite may run in an install's own folder (README_IF_YOU_ARE_AI_AGENT.md section 10): conftest.py points
+    every loaded copy of launch.py at a folder of the run, so a port moved in a test is not written into her real
+    logs/launcher.log, nor into her diagnose zip."""
+    real = ROOT / "logs" / "launcher.log"
+    before = real.read_bytes() if real.is_file() else None
+    launch.log("web/speech port 53000 is reserved by Windows: moved to 53050 in settings.json (a test)")
+    assert (real.read_bytes() if real.is_file() else None) == before
+    assert launch.LOGS != ROOT / "logs"
+    assert (launch.LOGS / "launcher.log").read_text("utf-8").endswith("moved to 53050 in settings.json (a test)\n")
+
+
 def test_the_excluded_ranges_are_read_from_netsh():
     assert launch.parse_excluded_ranges(NETSH) == [(5357, 5357), (50000, 50059), (52950, 53049), (64000, 64099)]
     assert launch.parse_excluded_ranges("") == [] and launch.parse_excluded_ranges("Start Port    End Port") == []

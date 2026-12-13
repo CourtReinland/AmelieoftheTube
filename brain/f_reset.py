@@ -31,7 +31,8 @@ FORCE_LOCK_S = 15.0
 POLL_S = 0.25
 _PHASE_WORDS = {'surface': 'her first reply', 'deep': 'her answer', 'reflection': 'a reflection',
                 'memory_write': 'the memory writer', 'query_embedding': 'a memory search',
-                'memory_embedding': 'the memory writer', 'conversation': 'her answer'}
+                'memory_embedding': 'the memory writer', 'conversation': 'her answer',
+                'advise:chime': 'the question whether she joins in', 'advise:post': 'the check of her line'}
 
 
 def _atomic(path, value):

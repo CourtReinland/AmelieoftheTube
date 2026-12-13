@@ -1,9 +1,11 @@
 name: linux-check
 
 # The whole of her on real Linux, as a person runs her from the README's Linux section: the README's packages,
-# ./scripts/setup_linux.sh --cpu (and with sh) and her voice setup for real (downloads included), launch.py --check, a
-# start, her brain, ears, memory and messengers answering their health checks (her voice server too with voice: full)
-# and her pages, her ears and her memory on the CPU, --is-running, a second start while she runs, a stop, Ctrl+C, a
+# ./scripts/setup_linux.sh --cpu (and with sh) and her voice setup for real (downloads included), discord.py in
+# envs/speech, launch.py --check (also with Discord switched on), a start, her brain, ears, memory and messengers
+# answering their health checks (her voice server too with voice: full), the messengers service's status and a save
+# of Text her from the Setup page (config/messengers.json then readable by her user only), her pages, her ears and
+# her memory on the CPU, --is-running, a second start while she runs, a stop, Ctrl+C, a
 # start in a terminal of its own (her dashboard) and that terminal closing, and ./update_openamika.sh from a local
 # clone (.github/linux-check/stack.sh).
 #

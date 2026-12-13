@@ -161,6 +161,38 @@
     (p) => "Reset done: memory backup " + (p.backup_id || "kept") + " · restored " + ((p.restored || []).join(", ") || "nothing") +
            " · names and city cleared. Open the Use page — she will introduce herself again."));
 
+  // ── forget one person: everything she kept from one Discord account. Not undone, no backup, this PC only (the
+  // gateway refuses another device, a phone over Tailscale: there its boxes and button are off from the start). Armed
+  // by a Discord user id and the typed word FORGET (read trimmed, as the wipe's word is).
+  const forgetHere = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
+  const forgetId = () => { const v = $("forgetAccount").value.trim(); return /^[0-9]{1,20}$/.test(v) && /[1-9]/.test(v) ? v : ""; };
+  const forgetArm = () => { $("forgetBtn").disabled = !(forgetHere && forgetId() && $("forgetConfirm").value.trim() === "FORGET"); };
+  $("forgetAccount").disabled = $("forgetConfirm").disabled = !forgetHere;
+  $("forgetElsewhere").hidden = forgetHere;
+  $("forgetAccount").addEventListener("input", forgetArm);
+  $("forgetConfirm").addEventListener("input", forgetArm);
+  $("forgetBtn").addEventListener("click", async () => {
+    const account = forgetId(), note = $("dangerNote");
+    if (!forgetHere || !account || $("forgetConfirm").value.trim() !== "FORGET") return;
+    $("forgetBtn").disabled = true;
+    note.textContent = "Working…";
+    try {
+      const r = await postAction("/api/build_f/forget", "forget-person", { account, confirmation: "FORGET" });
+      const count = (n, one, many) => plural(Number(n) || 0, one, many);
+      const kept = ["turns", "events", "facts", "files", "query_embeddings", "reflection_notes", "recalled_in", "provider_responses"]
+        .some((key) => Number(r[key]) > 0);
+      note.textContent = !kept ? "She had kept nothing from " + account + "."
+        : "Forgot " + account + ": " + count(r.turns, "turn", "turns") + ", " + count(r.events, "memory event", "memory events") +
+          ", " + count(r.facts, "fact", "facts") + ".";
+      $("forgetAccount").value = "";
+      $("forgetConfirm").value = "";
+      toast(note.textContent);
+    } catch (error) {
+      note.textContent = String(error.message || error);
+      toast(note.textContent, true);
+    } finally { forgetArm(); }
+  });
+
   // ───────────────────── models ─────────────────────
   let modelData = null;
   const ROLE_LABELS = { surface: "Surface — instant reply", deep: "Deep — her real voice", reflection: "Reflection — background coach", memory_write: "Memory writer" };
@@ -172,6 +204,7 @@
       $("modelsNote").textContent = "Model choices unavailable: " + (error.message || error);
       return;
     }
+    msgModelsLoaded(modelData);       // the Text her card's "Runs on" lists her models too
     // options[role] is a LIST of {key, name, description, disabled, disabled_reason, …}
     const ROLES = ["surface", "deep", "reflection", "memory_write"];
     const optionList = (role) => Array.isArray(modelData.options && modelData.options[role]) ? modelData.options[role] : [];
@@ -824,7 +857,24 @@
     $("pSilenceNote").textContent = r.interval_s ? "After about " + r.interval_s + " s of quiet, counted from the moment her voice stops."
       : "She does not remark on silences.";
   }
-  getJSON("/api/build_f/conversation").then((r) => { showSilence(r); showVoiceTimeouts(r); }).catch(() => { $("pSilenceNote").textContent = "unavailable (is the brain running?)"; });
+  // "Skip what she just said" (repeat_filter in config/build_f.json): a line that only repeats what she said a moment
+  // ago is left out. The switch stays out of reach until her brain has said which it is.
+  function showRepeat(r) {
+    if (typeof (r && r.repeat_filter) !== "boolean") return;
+    $("pRepeat").checked = r.repeat_filter;
+    $("pRepeat").disabled = false;
+  }
+  getJSON("/api/build_f/conversation").then((r) => { showSilence(r); showVoiceTimeouts(r); showRepeat(r); }).catch(() => { $("pSilenceNote").textContent = "unavailable (is the brain running?)"; });
+  $("pRepeat").addEventListener("change", async () => {
+    const want = $("pRepeat").checked;
+    try {
+      showRepeat(await postAction("/api/build_f/conversation", "conversation", { repeat_filter: want }));
+      toast("Saved — applies from her next reply.");
+    } catch (error) {
+      $("pRepeat").checked = !want;
+      toast(String(error.message || error), true);
+    }
+  });
   $("pSilence").addEventListener("change", async () => {
     try {
       showSilence(await postAction("/api/build_f/conversation", "conversation", { silence_remarks: $("pSilence").value }));
@@ -863,62 +913,1285 @@
   loadPersona();
 
   // ───────────────────── text her (Discord / Telegram bots) ─────────────────────
-  const MSG = { discord: "Discord", telegram: "Telegram" };
-  function msgRows(status) {
-    const rows = $("msgRows");
-    rows.replaceChildren();
-    const add = (state, name, meta) => rows.append(
-      el("div", { class: "health-row" },
-        el("span", { class: "dot " + state }),
-        el("span", { class: "name", text: name }),
-        el("span", { class: "meta", text: meta })));
-    add(status.brain ? "ok" : "err", "Brain link", status.brain ? "linked — her text turns run on the same brain as the stage" : "not linked to the brain");
-    for (const p of Object.keys(MSG)) {
-      const cfg = status[p] || {}, live = (status.live || {})[p] || {};
-      if (!cfg.token_present) { add("", MSG[p], p === "discord" && status.discord_library === false ? "discord.py is not installed in the speech python" : "no token saved"); continue; }
-      if (!cfg.enabled) { add("", MSG[p], "token saved · switched off"); continue; }
-      if (live.error) { add("err", MSG[p], live.error); continue; }
-      if (!live.connected) { add("warn", MSG[p], "connecting…"); continue; }
-      const who = (cfg.allowed_users || []).length;
-      add(who ? "ok" : "warn", MSG[p], "online as " + (live.name || "bot") +
-        (who ? " · " + who + " allowed user" + (who > 1 ? "s" : "") : " · nobody is allowed yet — add your user id"));
-    }
-    if (status.last_chat && status.last_chat.label) add("ok", "Her last chat", status.last_chat.label + " — where she goes when she speaks first");
+  // Four parts, in the order her reach widens: Discord (her bot and its DMs), Telegram, server channels, channels open
+  // to everyone. Every range and default comes from the service (`limits`), so this page copies no number. The card is
+  // out of reach until the first good status has filled it, and Save & connect sends only what was changed here: a
+  // save from a card that never loaded cannot empty her names or the allow list. The channel editor and a few acts
+  // (Forget, Clear the saved list, Switch back on, Hear it again, Reconnect, Test) go at once and send only their own
+  // key. A token or a never-say entry is never shown back, and nothing of this card is kept in the browser.
+  const BOTS = { discord: "Discord", telegram: "Telegram" };
+  const ADVISOR_LABELS = { brain: "Her own model", decide: "My own decision server", never: "Nobody" };
+  const ADVISOR_ORDER = ["brain", "decide", "never"];
+  const THIS_PC = ["localhost", "127.0.0.1", "[::1]"];
+  const LP = ["discord", "listen"], CP = [...LP, "chime"], PP = [...LP, "post_check"];
+  const INTRO = "Text her from your phone, words only. Make a bot, paste its token and your own user id, and she answers its DMs.";
+  const NEVER_SAY_HINT = "One per line: your name, handles, city, street, employer. An answer with one of them is not posted. Saved entries are never shown; what you type is added.";
+  const BUSY_WORDS = "Another change is still being applied. Try again in a moment.";
+  const MOVED_WORDS = "Changed elsewhere since you opened this card. Saving sends only what you changed here.";
+  const UNKNOWN = ["Not known now.", ""];       // a bot's state line while the service is not answering (grey dot)
+  const msg = {
+    loaded: null,          // the last status: of a GET or of a save's answer
+    filled: false,         // the card was filled once (until then it is out of reach)
+    down: "",              // words of msgAlert while the service does not answer
+    busy: false,           // a request of this card runs: every act and Save wait for it
+    seq: 0,                // a poll answer that started before the last save is dropped
+    channels: null, channelsAt: 0, channelsWait: null,      // her bot's servers and channels (never polled)
+    models: null,          // /api/build_f/models, for "Runs on"
+    note: "",              // stands until the next input: a failed check, a bot's error after a save
+    moved: false,          // a saved value changed under an edited control
+    rowsKey: "", addKey: "",
+    sheet: null,           // the open channel editor
+  };
+  const msgControls = [], msgById = {};
+
+  // ── small helpers ──
+  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+  const andList = (items) => (items.length < 2 ? String(items[0] || "") : items.slice(0, -1).join(", ") + " and " + items[items.length - 1]);
+  const bare = (text) => String(text == null ? "" : text).trim().replace(/[.。]+$/, "");
+  const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+  const sentenceOf = (text) => capital(bare(text)) + ".";
+  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }   // a screen reader hears a change only
+  function setHint(node, text, warn) {
+    setText(node, text || "");
+    node.classList.toggle("msg-warn", !!warn);
+    node.hidden = !text || node.dataset.blocked === "1";           // an error under the control stands in its place
   }
-  function msgFill(status) {
-    for (const p of Object.keys(MSG)) {
-      const cfg = status[p] || {}, cap = p[0].toUpperCase() + p.slice(1);
-      $("msg" + cap + "Hint").textContent = cfg.token_present ? "(saved " + (cfg.token_hint || "") + ")" : "";
-      $("msg" + cap + "Users").value = (cfg.allowed_users || []).join(", ");
-      $("msg" + cap + "On").checked = !!cfg.enabled;
-      $("msg" + cap + "Clear").hidden = !cfg.token_present;
+  function sortedKeys(value) {
+    if (Array.isArray(value)) return value.map(sortedKeys);
+    if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((k) => [k, sortedKeys(value[k])]));
+    return value;
+  }
+  const same = (a, b) => JSON.stringify(sortedKeys(a)) === JSON.stringify(sortedKeys(b));
+  const copy = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+  const at = (object, path) => path.reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), object);
+  function put(object, path, value) {
+    let o = object;
+    for (const k of path.slice(0, -1)) o = o[k] && typeof o[k] === "object" && !Array.isArray(o[k]) ? o[k] : (o[k] = {});
+    o[path[path.length - 1]] = value;
+  }
+  function drop(object, path) {                // a key, and the nested blocks it leaves empty
+    const chain = [object];
+    for (const k of path.slice(0, -1)) {
+      const next = chain[chain.length - 1][k];
+      if (!next || typeof next !== "object") return;
+      chain.push(next);
+    }
+    delete chain[chain.length - 1][path[path.length - 1]];
+    for (let i = chain.length - 1; i > 0; i--) if (!Object.keys(chain[i]).length) delete chain[i - 1][path[i - 1]];
+  }
+  const showNumber = (v) => (typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+  const shownNode = (node) => !!node && !node.closest("[hidden]");
+  // ids travel as strings (a browser rounds an 18-digit number); full-width digits are read as the service reads them
+  function idOf(text) {
+    const s = String(text == null ? "" : text).normalize("NFKC").trim();
+    return /^[0-9]{1,20}$/.test(s) && /[1-9]/.test(s) ? s.replace(/^0+/, "") : "";
+  }
+  const idPieces = (text) => String(text || "").normalize("NFKC").split(/[\s,;、]+/).filter(Boolean);
+  const byNumber = (a, b) => (a.length - b.length) || (a < b ? -1 : a > b ? 1 : 0);
+  function idList(text) {                      // as the service keeps a list: numbers, each once, in order; junk as typed
+    const pieces = idPieces(text);
+    return [...new Set(pieces.map(idOf).filter(Boolean))].sort(byNumber).concat(pieces.filter((p) => !idOf(p)));
+  }
+  const listenOf = (s) => (((s || {}).discord || {}).listen) || {};
+  const liveOf = (s, bot) => ((((s || {}).live) || {})[bot]) || {};
+  const limits = () => ((msg.loaded || {}).limits) || {};
+  function rangeOf(path, node) {               // [lowest, highest, default] from limits; the markup's min and max otherwise
+    const t = at(limits(), path);
+    if (Array.isArray(t) && t.length >= 2) return t;
+    return [node && node.min !== "" ? Number(node.min) : -Infinity, node && node.max !== "" ? Number(node.max) : Infinity, undefined];
+  }
+  function waitDefault(use, advisor) {         // the wait while advisor_timeout_s is not saved: it follows the advisor
+    const t = at(limits(), [use, "advisor_timeout_s"]);
+    const table = Array.isArray(t) && t[2] && typeof t[2] === "object" ? t[2] : {};
+    return typeof table[advisor] === "number" ? table[advisor] : 2;
+  }
+  function boxNumber(node) {                   // null for an empty box, NaN for what is not a number
+    if (node.validity && node.validity.badInput) return NaN;
+    const text = node.value.trim();
+    return text === "" ? null : Number(text);
+  }
+  function numberProblem(value, range, whole) {
+    const [low, high] = range;
+    if (Number.isFinite(value) && value >= low && value <= high && (!whole || Number.isInteger(value))) return "";
+    return (whole ? "A whole number from " : "A number from ") + low + " to " + high + ".";
+  }
+  function urlProblem(text, required) {
+    if (!text) return required ? "Enter your decision server's address." : "";
+    let url = null;
+    try { url = new URL(text); } catch (_) {}
+    if (!url || /\s/.test(text) || !/^https?:\/\//i.test(text) || !url.hostname) return "Write the address with http:// or https://, like http://127.0.0.1:8610/v1.";
+    if (url.username || url.password) return "Leave the user name and password out of the address.";
+    return "";
+  }
+  function remoteHost(text) {                  // the host of an address that names another computer, else ""
+    if (urlProblem(text, true)) return "";
+    const host = new URL(text).hostname.toLowerCase();
+    return THIS_PC.includes(host) ? "" : host;
+  }
+  // never-say lines are compared as the service compares them (messengers/core.py _said_forms, its spaced form), and
+  // spaces are not counted: taken apart (NFKD) and case folded, format characters and combining marks out but the two
+  // kana voicing marks, put together again (NFC); a symbol, a pictograph or one of Discord's marks * _ ~ | ` \ is a
+  // space; every dash is a hyphen, every apostrophe the typewriter one, any script's digit the digit 0-9
+  const CJK = /[ᄀ-ᇿ぀-ヿ㄰-㆏ㇰ-ㇿ㐀-䶿一-鿿가-힯豈-﫿ｦ-ﾟ\u{20000}-\u{3134F}]/u;
+  const SAID_FOLDS = { "−": "-", "‘": "'", "’": "'", "‛": "'", "ʼ": "'", "′": "'" };
+  const digitOf = (ch) => {         // a decimal digit of any script: its place in its run of ten
+    const cp = ch.codePointAt(0);
+    let n = 0;
+    while (n < 9 && /\p{Nd}/u.test(String.fromCodePoint(cp - n - 1))) n++;
+    return String(n);
+  };
+  // lower, upper, lower again folds case as Python's casefold() does, in length too: ß and ẞ are "ss"
+  const folded = (text) => {
+    const parts = text.normalize("NFKD").toLowerCase().toUpperCase().toLowerCase().normalize("NFKD");
+    const bare = Array.from(parts).filter((ch) => /[゙゚]/u.test(ch) || !/[\p{Cf}\p{Mn}\p{Me}]/u.test(ch)).join("");
+    let out = "";
+    for (let ch of bare.normalize("NFC")) {
+      if (/[\p{Mn}\p{Me}\0]/u.test(ch)) continue;              // a voicing mark with no kana to sit on
+      if (/\p{Pd}/u.test(ch)) ch = "-";
+      else if (/\p{Nd}/u.test(ch)) ch = digitOf(ch);
+      ch = SAID_FOLDS[ch] || ch;
+      out += /[\p{So}\p{Sk}]/u.test(ch) || "*_~|`\\".includes(ch) ? " " : ch;
+    }
+    return out.replace(/\s+/g, "");
+  };
+  const neverSayLines = (text) => text.split(/\r?\n/).map((line, i) => ({ n: i + 1, text: line.trim() })).filter((l) => l.text);
+  function listFull(saved, most) {
+    const left = most - saved;
+    return "The list holds " + most + " entries. " + (saved === 1 ? "1 is saved" : saved + " are saved") + ", " +
+      (left <= 0 ? "so no more fit" : left === 1 ? "so 1 more fits" : "so " + left + " more fit") + ".";
+  }
+  function neverSayProblem(text) {
+    const rule = limits().never_say || {}, least = rule.min_chars || 3, leastCjk = rule.min_chars_cjk || 2;
+    const lines = neverSayLines(text);
+    const short = lines.filter((l) => { const k = folded(l.text); return Array.from(k).length < (CJK.test(k) ? leastCjk : least); }).map((l) => l.n);
+    const rest = ": at least " + least + " characters (" + leastCjk + " in Chinese, Japanese or Korean).";
+    if (short.length) return (short.length === 1 ? "Line " + short[0] + " is" : "Lines " + andList(short) + " are") + " too short" + rest;
+    const saved = Number(listenOf(msg.loaded).never_say) || 0, most = rule.entries || 100;
+    if (saved + new Set(lines.map((l) => folded(l.text))).size > most) return listFull(saved, most);
+    return "";
+  }
+  const TOWARD_LINE = /^(.+?)(?:\s*[:=]\s*|\s+)([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/;
+  const TOWARD_WHO = /^(@?[A-Za-z0-9_.]{2,32}|[0-9]{1,20})$/;
+  const towardText = (map) => Object.entries(map).map(([k, v]) => (/^[0-9]+$/.test(k) ? k : "@" + k) + " " + v).join("\n");
+  // a typed person is an id or a handle; a key the file already holds (the service keeps any) is read back as it is
+  function readToward(text, saved) {
+    const chime = limits().chime || {}, most = chime.people || 50, [low, high] = chime.toward || [-1, 1];
+    const known = new Map(Object.keys(saved || {}).map((k) => [k.toLowerCase(), k]));
+    const map = {};
+    let count = 0;
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].normalize("NFKC").trim();
+      if (!line) continue;
+      count++;
+      const m = line.match(TOWARD_LINE), n = m ? Number(m[2]) : NaN;
+      const who = m ? m[1].replace(/^@/, "").toLowerCase() : "";
+      if (!m || !(TOWARD_WHO.test(m[1]) || known.has(who)) || !(n >= low && n <= high)) {
+        return { error: "Line " + (i + 1) + ": a user id or @handle, a space, then a number from " + low + " to " + high + "." };
+      }
+      map[known.get(who) || who] = n;
+    }
+    return count > most ? { error: "At most " + most + " people." } : { map, error: "" };
+  }
+
+  // ── errors under a control: in the place of its hint while they stand ──
+  const rowOf = (node) => node.closest(".msg-item, .field") || node.parentElement;
+  function hintOf(node) {
+    const ids = (node.getAttribute("aria-describedby") || "").split(/\s+/).filter((id) => id && id !== node.id + "Error");
+    return ids.map((id) => document.getElementById(id)).find((n) => n && n.matches("p.card-hint")) || null;
+  }
+  function showError(node, text) {
+    const row = rowOf(node), id = node.id + "Error";
+    let error = document.getElementById(id);
+    if (!error) {
+      error = el("p", { class: "card-hint msg-error", id, role: "alert" });
+      let after = hintOf(node);
+      if (!after || after.parentElement !== row) { after = node; while (after.parentElement && after.parentElement !== row) after = after.parentElement; }
+      after.after(error);
+    }
+    setText(error, text);
+    node.setAttribute("aria-invalid", "true");
+    const hint = hintOf(node);
+    const described = (node.getAttribute("aria-describedby") || "").split(/\s+/).filter((d) => d && d !== id);
+    node.setAttribute("aria-describedby", [id, ...described].join(" "));
+    if (hint) { hint.dataset.blocked = "1"; hint.hidden = true; }
+    const details = node.closest("details");
+    if (details) details.open = true;
+  }
+  function clearError(node) {
+    const error = node.id && document.getElementById(node.id + "Error");
+    if (!error) return;
+    error.remove();
+    node.removeAttribute("aria-invalid");
+    const described = (node.getAttribute("aria-describedby") || "").split(/\s+/).filter((d) => d && d !== node.id + "Error");
+    if (described.length) node.setAttribute("aria-describedby", described.join(" ")); else node.removeAttribute("aria-describedby");
+    const hint = hintOf(node);
+    if (hint) { delete hint.dataset.blocked; hint.hidden = !hint.textContent; }
+  }
+
+  // ── the card's controls: what each reads from a status, shows, holds now, checks and writes into a save ──
+  // base: the saved value it was filled from; filled: what it held right after (changed = shown and not the base).
+  function card(spec) {
+    const c = { check: () => "", ...spec, node: $(spec.id) };
+    c.read = c.read || ((s) => at(s, c.path));
+    c.show = c.show || ((v) => { c.node.value = v == null ? "" : v; });
+    c.value = c.value || (() => c.node.value);
+    c.write = c.write || ((body, v) => put(body, c.path, v));
+    c.fill = c.fill || ((s) => { c.base = c.read(s); c.show(c.base); c.filled = JSON.stringify(c.value()); });
+    msgControls.push(c);
+    msgById[c.id] = c;
+    return c;
+  }
+  const changed = (c) => shownNode(c.node) && !same(c.value(), c.base);
+  const typedIn = (c) => JSON.stringify(c.value()) !== c.filled;     // the person changed it since it was filled
+  const flag = (id, path, label) => card({ id, path, label, read: (s) => at(s, path) === true,
+    show: (v) => { $(id).checked = !!v; }, value: () => $(id).checked });
+  function bounds(node, limitPath) {           // the box's min and max from limits; the markup's stay when there are none
+    const t = at(limits(), limitPath);
+    if (Array.isArray(t) && t.length >= 2) { node.min = t[0]; node.max = t[1]; }
+  }
+  function number(id, path, limitPath, whole, label) {
+    const def = () => rangeOf(limitPath)[2];
+    return card({ id, path, label,
+      read: (s) => { const v = at(s, path); return typeof v === "number" ? v : def(); },
+      show: (v) => { bounds($(id), limitPath); $(id).value = showNumber(v); },
+      value: () => { const v = boxNumber($(id)); return v === null ? def() : v; },   // an empty box: the usual value
+      check: () => { const v = boxNumber($(id)); return numberProblem(v === null ? def() : v, rangeOf(limitPath, $(id)), whole); } });
+  }
+  function advisorSelect(id, use, path) {
+    const node = $(id), c = card({ id, path: [...path, "advisor"], label: use === "chime" ? "Who decides" : "Who checks her answers" });
+    c.read = (s) => {
+      const v = at(s, c.path);
+      return typeof v === "string" ? v : use === "chime" ? "never" : (limits().post_check || {}).default_advisor || "never";
+    };
+    c.fill = (s) => {
+      c.base = c.read(s);
+      const offered = (limits()[use] || {}).advisors || ADVISOR_ORDER;
+      const options = ADVISOR_ORDER.filter((n) => offered.includes(n) && (use !== "chime" || n !== "never")).map((n) => [n, ADVISOR_LABELS[n]]);
+      if (use === "chime" && c.base === "never" && at(s, [...path, "enabled"]) === true) options.unshift(["never", "Nobody: she never joins"]);
+      if (!ADVISOR_ORDER.includes(c.base)) options.unshift([c.base, c.base]);          // a name written into the file by hand
+      node.replaceChildren(...options.map(([value, text]) => el("option", { value, text })));
+      node.value = options.some(([value]) => value === c.base) ? c.base : options[0][0];
+      c.previous = node.value;
+      c.filled = JSON.stringify(node.value);
+    };
+    return c;
+  }
+  const modelList = () => { const list = ((msg.models && msg.models.options) || {}).surface; return Array.isArray(list) ? list : null; };
+  // What "Runs on" offers: a surface option her brain's advise route can run on, one that is switched on and has a
+  // model of its own (a disabled option, or one on a native provider, is refused there).
+  const offered = (item) => !!(item && item.key && !item.disabled && item.transport !== "native" && item.model);
+  const modelName = (item) => (item.name || item.key) + (item.transport === "ollama" ? " · Ollama" : item.transport === "openai_compat" ? " · your server" : "");
+  function modelSelect(id, path) {
+    const node = $(id), c = card({ id, path: [...path, "advisor_model"], label: "Runs on" });
+    c.read = (s) => String(at(s, c.path) || "");
+    c.fill = (s) => {
+      c.base = c.read(s);
+      const list = modelList(), mine = ((msg.models || {}).selections || {}).surface;
+      const options = [el("option", { value: "", text: "Her quick model" })];
+      for (const item of list || []) {
+        if (!offered(item) || (item.key === mine && item.key !== c.base)) continue;      // her quick model is the first option
+        options.push(el("option", { value: item.key, text: modelName(item) }));
+      }
+      if (c.base && !options.some((o) => o.value === c.base)) options.push(el("option", { value: c.base, text: list ? "Gone: " + c.base : c.base }));
+      node.replaceChildren(...options);
+      node.value = c.base;
+      c.filled = JSON.stringify(node.value);
+    };
+    return c;
+  }
+  function urlBox(id, path, byId) {
+    const c = card({ id, path: [...path, "advisor_url"], label: "Decision server address", checkWith: byId });
+    c.read = (s) => String(at(s, c.path) || "");
+    c.value = () => $(id).value.trim();
+    c.check = () => urlProblem($(id).value.trim(), true);
+    c.remotePath = [...path, "advisor_remote"];
+    return c;
+  }
+  // the wait follows its advisor while none is saved (null); a saved number stays until the box is emptied
+  function waitBox(id, use, path, byId, label) {
+    const node = $(id), c = card({ id, path: [...path, "advisor_timeout_s"], label, use, byId });
+    c.read = (s) => { const v = at(s, c.path); return typeof v === "number" ? v : null; };
+    c.fill = (s) => {
+      c.saved = c.read(s);
+      c.base = c.saved === null || c.saved === waitDefault(use, msgById[byId].read(s)) ? null : c.saved;
+      bounds(node, [use, "advisor_timeout_s"]);
+      node.value = showNumber(c.base === null ? waitDefault(use, $(byId).value) : c.base);
+      c.filled = JSON.stringify(c.value());
+    };
+    c.value = () => {
+      const v = boxNumber(node);
+      return v === null || v === waitDefault(use, $(byId).value) ? null : Number.isNaN(v) ? "?" : v;
+    };
+    c.check = () => { const v = boxNumber(node); return v === null ? "" : numberProblem(v, rangeOf([use, "advisor_timeout_s"], node), false); };
+    return c;
+  }
+  function defineControls() {
+    for (const bot of Object.keys(BOTS)) {
+      const cap = BOTS[bot];
+      flag("msg" + cap + "On", [bot, "enabled"], cap + " bot");
+      card({ id: "msg" + cap + "Token", path: [bot, "token"], label: "Bot token", token: true, read: () => "",
+        value: () => $("msg" + cap + "Token").value.trim(),
+        check: () => (/\s/.test($("msg" + cap + "Token").value.trim()) ? "A token has no spaces in it." : "") });
+      card({ id: "msg" + cap + "Users", path: [bot, "allowed_users"], label: "Who may text her",
+        read: (s) => idList(((s[bot] || {}).allowed_users || []).join(" ")),
+        show: (v) => { $("msg" + cap + "Users").value = v.join(", "); },
+        value: () => idList($("msg" + cap + "Users").value),
+        check: () => {
+          const bad = idPieces($("msg" + cap + "Users").value).find((p) => !idOf(p));
+          if (bad === undefined) return "";
+          return bot === "telegram" ? "Not a Telegram user id: “" + bad + "”. Send your bot /id to see yours."
+            : "Not a user id: “" + bad + "”. Ids are digits only, separated by commas.";
+        } });
+    }
+    card({ id: "msgDiscordOwner", path: ["discord", "owner"], label: "Your own Discord user id",
+      read: (s) => String(((s.discord || {}).owner) || ""),
+      value: () => { const text = $("msgDiscordOwner").value.trim(); return idOf(text) || text; },
+      check: () => { const text = $("msgDiscordOwner").value.trim(); return !text || idOf(text) ? "" : "A Discord user id is digits only, like 123456789012345678."; } });
+    flag("msgSfxOn", ["sfx_emoji"], "Her sounds as emoji");
+    flag("msgListenOn", [...LP, "enabled"], "Server channels");
+    card({ id: "msgDiscordNames", path: [...LP, "nicknames"], label: "Her names",
+      read: (s) => (listenOf(s).nicknames || []).map(String),
+      show: (v) => { $("msgDiscordNames").value = v.join("\n"); },
+      value: () => [...new Set($("msgDiscordNames").value.split(/\r?\n/).map((n) => n.split(/\s+/).filter(Boolean).join(" ")).filter(Boolean))],
+      check: () => {
+        const most = (limits().listen || {}).nicknames || 20, n = msgById.msgDiscordNames.value().length;
+        return n > most ? "At most " + most + " names: this is " + n + "." : "";
+      } });
+    flag("msgChimeOn", [...CP, "enabled"], "Join in without being asked");
+    advisorSelect("msgChimeBy", "chime", CP);
+    modelSelect("msgChimeModel", CP);
+    urlBox("msgChimeUrl", CP, "msgChimeBy");
+    number("msgEagerness", [...CP, "eagerness"], ["chime", "eagerness"], false, "How readily (0 to 1)");
+    number("msgWindow", [...LP, "continue_window_s"], ["listen", "continue_window_s"], false, "Follow-ups count for (s)");
+    number("msgContext", [...LP, "context_messages"], ["listen", "context_messages"], true, "Background messages");
+    number("msgContextAge", [...LP, "context_max_age_s"], ["listen", "context_max_age_s"], false, "Background kept for (s)");
+    number("msgPerHour", [...CP, "per_hour"], ["chime", "per_hour"], true, "Joins an hour, at most");
+    number("msgCooldown", [...CP, "cooldown_s"], ["chime", "cooldown_s"], false, "Pause between joins (s)");
+    number("msgAsks", [...CP, "asks_per_hour"], ["chime", "asks_per_hour"], true, "Questions an hour");
+    waitBox("msgChimeWait", "chime", CP, "msgChimeBy", "Wait for an answer (s)");
+    card({ id: "msgToward", path: [...CP, "eagerness_toward"], label: "Readier toward certain people",
+      read: (s) => { const m = at(s, [...CP, "eagerness_toward"]); return m && typeof m === "object" ? m : {}; },
+      show: (m) => { $("msgToward").value = towardText(m); },
+      value: () => {                          // the box as it was filled is the saved map, whatever its keys look like
+        const base = msgById.msgToward.base || {}, text = $("msgToward").value;
+        if (text === towardText(base)) return base;
+        const r = readToward(text, base);
+        return r.error ? { "?": text } : r.map;
+      },
+      check: () => readToward($("msgToward").value, msgById.msgToward.base).error });
+    flag("msgPublicOn", [...LP, "public_enabled"], "Channels open to everyone");
+    card({ id: "msgNeverSay", path: [...LP, "never_say_add"], label: "Never say there", read: () => [],
+      show: () => { $("msgNeverSay").value = ""; },                  // never filled: the saved entries stay on this PC
+      value: () => neverSayLines($("msgNeverSay").value).map((l) => l.text),
+      check: () => neverSayProblem($("msgNeverSay").value) });
+    advisorSelect("msgCheckBy", "post_check", PP);
+    modelSelect("msgCheckModel", PP);
+    urlBox("msgCheckUrl", PP, "msgCheckBy");
+    number("msgCaution", [...PP, "caution"], ["post_check", "caution"], false, "Caution (0 to 1)");
+    number("msgBudgetHour", [...LP, "public_budget", "per_hour"], ["public", "budget", "per_hour"], true, "Answers an hour");
+    number("msgBudgetDay", [...LP, "public_budget", "per_day"], ["public", "budget", "per_day"], true, "Answers a day");
+    waitBox("msgCheckWait", "post_check", PP, "msgCheckBy", "Wait for the check (s)");
+    card({ id: "msgOwnerName", path: [...LP, "public_owner_name"], label: "She may say your Discord name",
+      read: (s) => (listenOf(s).public_owner_name === "display" ? "display" : "never"),
+      show: (v) => { $("msgOwnerName").checked = v === "display"; }, value: () => ($("msgOwnerName").checked ? "display" : "never") });
+  }
+  defineControls();
+
+  // ── what is shown, and the words of the state lines and hints ──
+  function msgLayout() {
+    const s = msg.loaded, d = s.discord || {}, t = s.telegram || {}, L = listenOf(s), live = liveOf(s, "discord");
+    for (const bot of Object.keys(BOTS)) {
+      const cap = BOTS[bot], b = s[bot] || {};
+      $("msg" + cap + "Howto").hidden = !!b.token_present;
+      $("msg" + cap + "Clear").hidden = !b.token_present;
+      setText($("msg" + cap + "Hint"), b.token_present ? (b.token_hint && b.token_hint !== "set" ? "(saved " + b.token_hint + ")" : "(saved)") : "");
+      $("msg" + cap + "Token").placeholder = b.token_present ? "blank keeps the saved one" : "paste the bot's token";
+      $("msg" + cap + "On").disabled = !b.token_present && !$("msg" + cap + "Token").value.trim();   // the service would switch it off again
+    }
+    $("msgSfxItem").hidden = !(d.token_present || t.token_present);
+    $("msgServers").hidden = $("msgPublic").hidden = !d.token_present;
+    const listening = $("msgListenOn").checked, chime = $("msgChimeOn").checked;
+    $("msgIntentItem").hidden = !(L.enabled === true && String(live.listen || "").startsWith("mention-only"));
+    $("msgListenRows").hidden = !listening;
+    $("msgChimeRows").hidden = $("msgChimeMore").hidden = !chime;
+    const by = $("msgChimeBy").value, check = $("msgCheckBy").value;
+    $("msgChimeModelField").hidden = by !== "brain";
+    $("msgChimeUrlField").hidden = by !== "decide";
+    $("msgCheckModelField").hidden = check !== "brain";
+    $("msgCheckUrlField").hidden = check !== "decide";
+    $("msgCautionItem").hidden = $("msgCheckWaitItem").hidden = check === "never";
+    const rules = Object.values(L.places || {}).some((e) => !e || e.hear !== "humans") || Object.keys(L.servers || {}).length > 0;
+    $("msgRulesBlock").hidden = !(listening || rules);
+    $("msgPublicRows").hidden = !$("msgPublicOn").checked;
+    $("msgNeverSayClear").hidden = !(Number(L.never_say) > 0);
+    // the example names only while nothing is saved: with entries saved, grey names there would read as the list
+    $("msgNeverSay").placeholder = Number(L.never_say) > 0 ? "Type more, one per line" : "Sam Example\nSpringfield\nExample Street";
+    $("msgDiscordOwnerUse").hidden = !(!d.owner && !$("msgDiscordOwner").value.trim() && live.owner === "the only allowed account" && d.owner_effective);
+    $("msgDiscordOwner").placeholder = $("msgDiscordOwnerUse").hidden ? "e.g. 123456789012345678" : "your user id";
+    $("msgRulesOffline").hidden = $("msgOpenOffline").hidden = !(msg.channels && msg.channels.connected !== true);
+  }
+  function ownerHint(s) {
+    const d = s.discord || {}, typed = idOf($("msgDiscordOwner").value), users = msgById.msgDiscordUsers;
+    if (typed) return ["This account is you. Anyone else on the list is a guest: none of your talks, memories or tools.", false];
+    const ids = users.value().filter(idOf), sameList = same(users.value(), users.base);
+    if (sameList && liveOf(s, "discord").owner === "the only allowed account" && d.owner_effective) return ["Empty, so she takes " + d.owner_effective + ", the only id on your list, for you.", false];
+    if (!sameList && ids.length === 1) return ["Empty, so she takes " + ids[0] + ", the only id on your list, for you.", false];
+    if (ids.length >= 2) return ["She cannot tell which listed account is you, so every DM counts as yours. Enter your own id.", true];
+    if (listenOf(s).public_enabled === true) return ["Channels open to everyone stay closed until she knows which account is you.", true];
+    return ["In Discord: Settings → Advanced → Developer Mode, then right-click your name → Copy User ID.", false];
+  }
+  function modelHint(id, use) {
+    const list = modelList(), node = $(id);
+    if (!list) return ["Her model list cannot be read now (is the brain running?).", false];
+    const key = node.value || ((msg.models || {}).selections || {}).surface;
+    const item = list.find((o) => o && o.key === key);
+    if (node.value && !offered(item)) return ["That model is not offered any more: choose another.", true];
+    if (use === "post_check") return ["Her answer and the message it replies to are sent to this model.", false];
+    const name = item ? item.name || item.key : "Her quick model";
+    if (item && item.transport === "ollama") return [name + ", on your own network: the channel's lines stay with you.", false];
+    if (item && item.transport === "openai_compat") return [name + ". Each question sends the channel's last few messages to your OpenAI-compatible server.", false];
+    return [name + ". Each question sends the channel's last few messages, names included, to its provider.", false];
+  }
+  function botState(bot, s) {
+    const b = s[bot] || {}, live = liveOf(s, bot);
+    if (!b.token_present) return ["No token saved.", ""];
+    // on a Python of the install's own the update does not install it there: the service's words name that Python
+    // (they begin with "discord.py", which keeps its small letter). Otherwise the service's short sentence names the
+    // update of the system it runs on (Update_OpenAmika.bat, ./update_openamika.sh on Linux).
+    if (bot === "discord" && s.discord_library === false) return [live.own_python === true && live.error ? bare(live.error) + "." : (live.missing ? bare(live.missing) : "discord.py is missing: stop OpenAmika and run Update_OpenAmika.bat") + ".", "err"];
+    if (!b.enabled) return ["Switched off.", ""];
+    if (live.error) return [sentenceOf(live.error), "err"];
+    if (!live.connected) return ["Connecting…", "warn"];
+    return ["Online as " + (live.name || "her bot") + ".", "ok"];
+  }
+  const openCount = (L) => Object.values(L.places || {}).filter((e) => e && e.hear === "humans").length;
+  function msgHints() {
+    const s = msg.loaded, L = listenOf(s), live = liveOf(s, "discord");
+    const label = s.last_chat && s.last_chat.label;
+    setText($("msgIntro"), INTRO + (label ? " She speaks first in your last chat: " + label + "." : ""));
+    const alert = msg.down || (s.brain === false ? "Not linked to her brain: messages wait until it is up." : "");
+    setText($("msgAlert"), alert);
+    $("msgAlert").hidden = !alert;
+    const [ownerText, ownerWarn] = ownerHint(s);
+    setHint($("msgDiscordOwnerHint"), ownerText, ownerWarn);
+    const nobody = (bot) => !msgById["msg" + BOTS[bot] + "Users"].value().length && $("msg" + BOTS[bot] + "On").checked;
+    setHint($("msgDiscordUsersHint"), nobody("discord") ? "Nobody is on the list, so she answers no one." : "", true);
+    setHint($("msgTelegramUsersHint"), nobody("telegram") ? "Nobody is on the list, so she answers no one." : "She takes every account on this list for you: list only yourself.", nobody("telegram"));
+    setHint($("msgListenHint"), $("msgListenOn").checked
+      ? "She reads the channels her bot can see and answers you and the people on your list when her name comes up or a talk with her goes on."
+      : "Off: in a server she answers only an @mention from someone on your list.", false);
+    const chimeProblem = (live.advisors || {})["chime-in"];
+    setHint($("msgChimeByHint"), $("msgChimeBy").value === "never" ? "Choose who decides, or she never joins in." : chimeProblem ? sentenceOf(chimeProblem) : "", true);
+    setHint($("msgChimeModelHint"), ...modelHint("msgChimeModel", "chime"));
+    setHint($("msgCheckModelHint"), ...modelHint("msgCheckModel", "post_check"));
+    const chimeHost = remoteHost($("msgChimeUrl").value.trim()), checkHost = remoteHost($("msgCheckUrl").value.trim());
+    setHint($("msgChimeUrlHint"), chimeHost ? "Not on this PC: the channel's last few messages are sent there."
+      : "A server with a /decide route. The channel's last few messages are sent to it.", !!chimeHost);
+    setHint($("msgCheckUrlHint"), checkHost ? "Not on this PC: her answers and the messages they reply to are sent there."
+      : "Her answer and the message it replies to are sent to it.", !!checkHost);
+    const open = openCount(L);
+    setHint($("msgPublicHint"), $("msgPublicOn").checked
+      ? "Anyone in these channels can talk to her, and every answer is paid from your model account. Your talks, memories and tools are never used there."
+      : open ? "Off: " + plural(open, "open channel is", "open channels are") + " kept closed."
+        : "Off. Anyone in a channel you open could talk to her, paid from your model account.", false);
+    const count = Number(L.never_say) || 0, countNode = $("msgNeverSayCount");
+    setText(countNode, count ? "(" + count + " saved)" : "(none saved)");
+    countNode.classList.toggle("msg-warn", !count && open > 0);
+    const lines = neverSayLines($("msgNeverSay").value);
+    const split = lines.filter((l) => /[,;，；]/.test(l.text));
+    const mark = split.every((l) => /[,，]/.test(l.text)) ? "a comma" : split.every((l) => !/[,，]/.test(l.text)) ? "a semicolon" : "a comma or a semicolon";
+    const empty = open > 0 && !count && !lines.length;
+    setHint($("msgNeverSayHint"), split.length === 1 ? "Line " + split[0].n + " has " + mark + ". Each line is one entry: split it if these are several."
+      : split.length ? "Lines " + andList(split.map((l) => l.n)) + " have " + mark + ". Each line is one entry: split them if they hold several."
+        : empty ? "Nothing saved yet: add your name, city and street." : NEVER_SAY_HINT, split.length > 0 || empty);
+    const checkProblem = (live.advisors || {})["post check"], check = $("msgCheckBy").value;
+    setHint($("msgCheckByHint"), check === "never" ? "Nothing checks her answers: an open channel then stays closed unless you open it without a check."
+      : checkProblem ? sentenceOf(checkProblem) : "A model reads each answer before it is posted. With no answer from it, nothing is posted.",
+      check === "never" || !!checkProblem);
+  }
+  function msgStates() {
+    const s = msg.loaded, live = liveOf(s, "discord");
+    for (const bot of Object.keys(BOTS)) {
+      let [text, level] = msg.down ? UNKNOWN : botState(bot, s);      // the last answer's words would be stale
+      let n = 0;
+      if (bot === "discord" && level === "ok") {
+        n = (ownerHint(s)[1] ? 1 : 0) + ($("msgDiscordUsersHint").hidden ? 0 : 1) + ($("msgIntentItem").hidden ? 0 : 1) + unwritable(listenOf(s));
+        for (const key of ["tripped", "blocked", "paused", "advisors"]) n += Object.keys(live[key] || {}).length;
+      }
+      if (bot === "telegram" && level === "ok" && !msgById.msgTelegramUsers.value().length) n = 1;   // she answers no one
+      if (n) { text += " " + plural(n, "thing below needs", "things below need") + " a look."; level = "warn"; }
+      setText($("msg" + BOTS[bot] + "State"), text);
+      $("msg" + BOTS[bot] + "Dot").className = "dot" + (level ? " " + level : "");
     }
   }
-  async function loadMessengers(fill) {
+  function reconnects(list) {
+    const users = msgById.msgDiscordUsers.value();
+    return list.some((c) => (c.path[0] === "discord" && ["token", "enabled", "allowed_users", "listen"].includes(c.path[1]))
+      || (c.id === "msgDiscordOwner" && c.value() && !users.includes(c.value())));
+  }
+  function msgPaintNote() {
+    let text = msg.note;
+    if (!text) {
+      const list = msgControls.filter(changed);
+      if (list.length && msg.down) text = "Not saved: the messengers service is not answering.";
+      else if (list.length) text = msg.moved ? MOVED_WORDS : reconnects(list) ? "Not saved yet. Saving reconnects her Discord bot." : "Not saved yet.";
+    }
+    setText($("msgNote"), text);
+    $("msgNote").hidden = !text;
+  }
+  // A box of several lines shows what it holds: a row for each line, from its own rows up to 8, then it scrolls.
+  const GROWING = ["msgDiscordNames", "msgToward", "msgNeverSay"];
+  function fitRows(node) {
+    const least = Number(node.dataset.rows || (node.dataset.rows = node.getAttribute("rows") || "2"));
+    node.rows = Math.min(8, Math.max(least, node.value.split("\n").length));
+  }
+  for (const id of GROWING) $(id).addEventListener("input", () => fitRows($(id)));
+  function msgPaint() {
+    if (!msg.loaded) return;
+    GROWING.forEach((id) => fitRows($(id)));
+    msgLayout();
+    msgHints();
+    msgStates();
+    msgRowsPaint();
+    msgAddPaint();
+    msgPaintNote();
+    msgActs();
+    sheetLayout();                               // an open channel editor follows the status too (its readiness, its state)
+    if ((shownNode($("msgRulesAdd")) || shownNode($("msgOpenAdd"))) && !msg.channels) msgChannels();
+  }
+
+  // ── her bot's channels: the rows' names and the lists of the two "Add" selects ──
+  function msgChannels() {
+    if (msg.channelsWait) return msg.channelsWait;
+    msg.channelsWait = getJSON("/api/build_f/messengers/channels")
+      .then((r) => ({ connected: r.connected === true, servers: Array.isArray(r.servers) ? r.servers : [] }))
+      .catch(() => ({ connected: false, servers: [] }))
+      .then((r) => { msg.channels = r; msg.channelsAt = Date.now(); msg.channelsWait = null; msgPaint(); return r; });
+    return msg.channelsWait;
+  }
+  function chanInfo(id) {
+    const servers = (msg.channels && msg.channels.servers) || [];
+    for (let si = 0; si < servers.length; si++) {
+      const list = servers[si].channels || [];
+      for (let ci = 0; ci < list.length; ci++) if (String(list[ci].id) === String(id)) return { server: servers[si], channel: list[ci], order: [si, ci] };
+    }
+    return null;
+  }
+  const serverOf = (sid) => ((msg.channels && msg.channels.servers) || []).find((sv) => String(sv.id) === String(sid)) || null;
+  const serverName = (sid) => { const sv = serverOf(sid); return sv && sv.name ? sv.name : "Server " + sid; };
+  // her bot may not send messages in a listed channel (the listing's can_send): she answers nothing there (the service
+  // skips such a message before her brain is asked)
+  const cannotWrite = (c) => "Her bot cannot write here: give it " + (c.kind === "thread" || c.kind === "forum" ? "Send Messages in Threads." : "Send Messages in this channel.");
+  const unwritable = (L) => Object.keys(L.places || {}).filter((id) => { const info = chanInfo(id); return !!info && info.channel.can_send === false; }).length;
+  function chanTitle(id) {
+    const info = chanInfo(id);
+    if (!info) return "Channel " + id;
+    const c = info.channel;
+    return c.kind === "thread" && c.parent ? "#" + c.parent + " › " + c.name : "#" + c.name;
+  }
+  function msgRowsPaint() {
+    const s = msg.loaded, L = listenOf(s), live = liveOf(s, "discord"), places = L.places || {};
+    const lists = { rules: [], open: [] };
+    for (const [id, entry] of Object.entries(places)) {
+      const info = chanInfo(id), parts = [], sentence = (prefix, why) => [prefix + bare(why) + ".", true];
+      if ((live.tripped || {})[id]) parts.push(sentence("Switched itself off: ", live.tripped[id]));
+      if ((live.blocked || {})[id]) parts.push(sentence("Closed: ", live.blocked[id]));
+      if ((live.paused || {})[id]) parts.push(sentence("Paused: ", live.paused[id]));
+      const quiet = Number((live.quiet || {})[id]) || 0;     // a channel that switched itself off counts them in its reason
+      if (quiet && !(live.tripped || {})[id]) parts.push([plural(quiet, "account", "accounts") + " ignored here for now.", false]);
+      if (msg.channels && msg.channels.connected && !info) parts.push(["Her bot cannot see this channel. Its rules are kept.", false]);
+      if (info && info.channel.can_send === false) parts.push([cannotWrite(info.channel), true]);
+      lists[entry && entry.hear === "humans" ? "open" : "rules"].push({ id, order: info ? info.order : null, title: chanTitle(id),
+        where: info ? " · " + (info.server.name || "Server " + info.server.id) : msg.channels && msg.channels.connected ? " · not visible to her bot" : "",
+        parts, tripped: !!(live.tripped || {})[id] });
+    }
+    const order = (a, b) => (a.order && b.order ? a.order[0] - b.order[0] || a.order[1] - b.order[1] : a.order ? -1 : b.order ? 1 : byNumber(a.id, b.id));
+    lists.rules.sort(order);
+    lists.open.sort(order);
+    // a server made deaf outside its listed channels, with none of them listed: a row of its own, so nothing silences her unseen
+    const listedOn = new Set(Object.keys(places).map((id) => chanInfo(id)).filter(Boolean).map((info) => String(info.server.id)));
+    Object.entries(L.servers || {}).filter(([sid, rule]) => rule && rule.only_places === true && !listedOn.has(String(sid)))
+      .sort(([a], [b]) => serverName(a).localeCompare(serverName(b)))
+      .forEach(([sid]) => lists.rules.push({ id: sid, server: true, title: serverName(sid), where: " · she hears nothing on this server", parts: [] }));
+    const key = JSON.stringify(lists);
+    if (key === msg.rowsKey) return;
+    msg.rowsKey = key;
+    for (const [kind, listId] of [["rules", "msgRules"], ["open", "msgOpen"]]) {
+      const list = $(listId), focused = list.contains(document.activeElement) ? document.activeElement : null;
+      const again = focused && (focused.dataset.open || focused.dataset.reopen || focused.dataset.hear) ? focused.dataset : null;
+      list.replaceChildren(...lists[kind].map((row) => {
+        // one line however long the names: the server's name gives way first, then the channel's (the whole is its title)
+        const parts = [el("span", { class: "msg-title", text: row.title }), el("span", { class: "msg-where", text: row.where })];
+        const head = row.server
+          ? el("div", { class: "msg-chan msg-server", title: row.title + row.where }, ...parts)
+          : el("button", { type: "button", class: "msg-chan", "aria-haspopup": "dialog", "data-open": row.id, "data-kind": kind, title: row.title + row.where }, ...parts);
+        const node = el("div", { class: "msg-row", role: "listitem", "data-id": row.id }, head);
+        if (row.parts.length) node.append(el("p", { class: "card-hint" }, ...row.parts.flatMap(([text, warn], i) => [i ? " " : null, warn ? el("span", { class: "msg-warn", text }) : text])));
+        if (row.tripped) node.append(el("button", { type: "button", class: "btn small", "data-act": "1", "data-reopen": row.id, text: "Switch back on" }));
+        if (row.server) node.append(el("button", { type: "button", class: "btn small", "data-act": "1", "data-hear": row.id, text: "Hear it again" }));
+        node.querySelectorAll("[data-act]").forEach((b) => { b.disabled = msg.busy || !!msg.down; });
+        return node;
+      }));
+      if (again) {
+        const name = again.open ? "open" : again.reopen ? "reopen" : "hear";
+        const back = list.querySelector("[data-" + name + '="' + again[name] + '"]');
+        if (back) back.focus();
+      }
+    }
+  }
+  function msgAddPaint() {
+    const L = listenOf(msg.loaded), most = limits().places || 200, listed = new Set(Object.keys(L.places || {}));
+    const full = listed.size >= most, key = JSON.stringify([msg.channels, [...listed].sort(), full]);
+    if (key === msg.addKey) return;
+    msg.addKey = key;
+    for (const [id, label] of [["msgRulesAdd", "Add a channel…"], ["msgOpenAdd", "Open a channel…"]]) {
+      const options = [el("option", { value: "", text: full ? most + " channels is the most: remove one first." : label })];
+      if (!full && !msg.channels) options.push(el("option", { value: "", disabled: "", text: "Loading her bot's channels…" }));
+      for (const server of (!full && msg.channels && msg.channels.servers) || []) {
+        const group = el("optgroup", { label: server.name || "Server " + server.id });
+        for (const c of server.channels || []) {
+          if (listed.has(String(c.id))) continue;                  // a channel is in one list only
+          let text = c.kind === "thread" && c.parent ? "#" + c.parent + " › " + c.name : "#" + c.name;
+          if (c.kind === "voice" || c.kind === "stage") text += " (voice)";
+          if (c.can_send === false) text += " · she cannot write here";
+          group.append(el("option", { value: String(c.id), text }));
+        }
+        if (group.children.length) options.push(group);
+      }
+      if (!full) options.push(el("option", { value: "paste", text: "Paste a channel id…" }));
+      const keep = $(id).value;                  // an option moved to from the keyboard stays while it is still offered
+      $(id).replaceChildren(...options);
+      $(id).value = [...$(id).options].some((o) => o.value === keep && !o.disabled) ? keep : "";
+      $(id).disabled = full;
+    }
+  }
+
+  // ── reading a status: the first fills the card; later ones (the poll, a save's answer) refill what was not edited ──
+  function msgFirstFill(status) {
+    msg.loaded = status;
+    msg.down = "";
+    for (const c of msgControls) c.fill(status);
+    msg.filled = true;
+    $("msgFields").disabled = false;
+    msgPaint();
+    const L = listenOf(status);
+    if (Object.keys(L.places || {}).length || Object.keys(L.servers || {}).length) msgChannels();
+  }
+  // poll: never the focused control, and never a control that holds an edit (the note says when its saved value moved);
+  // a save's answer: every control that was not edited, and every control that was sent and still holds what was
+  // sent (what was typed into it while the save ran stays). Both bot tokens are emptied, but for one typed meanwhile.
+  function msgRefill(status, sent, poll) {
+    const before = msg.loaded;
+    msg.loaded = status;
+    msg.down = "";
+    for (const c of msgControls) {
+      if (sent && sent.has(c.id) && sent.get(c.id) !== JSON.stringify(c.value())) {   // typed into while its save ran
+        const node = c.node, typed = node.type === "checkbox" ? node.checked : node.value;
+        c.fill(status);                          // what is saved now is what a later save compares with
+        if (node.type === "checkbox") node.checked = typed; else node.value = typed;
+        continue;
+      }
+      if (c.token && !poll) { c.fill(status); continue; }
+      const moved = !same(c.read(status), c.read(before));
+      if (poll && document.activeElement === c.node) { if (moved && typedIn(c)) msg.moved = true; continue; }
+      if (typedIn(c) && !(sent && sent.has(c.id))) {
+        if (poll && moved) msg.moved = true;
+        const details = c.node.closest("details");       // a closed disclosure that holds an unsaved change opens
+        if (details && !details.open && (!poll || moved) && changed(c)) details.open = true;
+        continue;
+      }
+      c.fill(status);
+    }
+    if (!poll) msg.moved = false;
+    msgPaint();
+  }
+  async function msgLoad() {
+    const seq = msg.seq;
+    let status;
     try {
-      const status = await getJSON("/api/build_f/messengers");
-      msgRows(status);
-      if (fill) msgFill(status);
-    } catch (error) {
-      $("msgRows").replaceChildren(el("div", { class: "card-hint", text: "Messengers service unavailable: " + (error.message || error) }));
+      status = await getJSON("/api/build_f/messengers");
+    } catch (_) {
+      if (seq !== msg.seq) return;
+      msg.down = msg.filled ? "The messengers service stopped answering. launch.py starts it; this card refreshes when it is up."
+        : "The messengers service is not answering, so nothing here can be changed yet. launch.py starts it; this card fills in when it is up.";
+      if (msg.loaded) msgPaint();
+      else {
+        setText($("msgAlert"), msg.down);
+        $("msgAlert").hidden = false;
+        for (const bot of Object.values(BOTS)) { setText($("msg" + bot + "State"), UNKNOWN[0]); $("msg" + bot + "Dot").className = "dot"; }
+      }
+      return;
     }
+    if (seq !== msg.seq || msg.busy) return;      // a save answered meanwhile: its status is the newer one
+    if (msg.filled) msgRefill(status, null, true); else msgFirstFill(status);
   }
-  async function msgSave(body, done) {
+  function msgModelsLoaded(data) {               // the Brain card read /api/build_f/models: "Runs on" lists them
+    msg.models = data;
+    if (!msg.filled) return;
+    for (const id of ["msgChimeModel", "msgCheckModel"]) if (!typedIn(msgById[id])) msgById[id].fill(msg.loaded);
+    msgPaint();
+  }
+
+  // ── a request of this card ──
+  const ACTS = ["msgSave", "msgDiscordClear", "msgTelegramClear", "msgReconnect", "msgNeverSayClear", "msgChimeTest", "msgChimeTestUrl",
+                "msgCheckTest", "msgCheckTestUrl", "msgSheetSave", "msgSheetRemove"];
+  function msgBusy(on, saving) {
+    msg.busy = on;
+    msgActs();
+    setText($("msgSave"), on && saving ? "Saving…" : "Save & connect");
+  }
+  function msgActs() {                           // a request of the card is running, or the service is not answering
+    const off = msg.busy || !!msg.down;
+    for (const id of ACTS) $(id).disabled = off;
+    document.querySelectorAll("#msgCard [data-act], #msgSheet [data-act]").forEach((b) => { b.disabled = off; });
+  }
+  const CODE_CONTROLS = { "discord.owner": "msgDiscordOwner", "discord.listen.never_say_add": "msgNeverSay",
+    "discord.listen.chime.advisor": "msgChimeBy", "discord.listen.chime.advisor_url": "msgChimeUrl", "discord.listen.chime.advisor_model": "msgChimeModel",
+    "discord.listen.post_check.advisor": "msgCheckBy", "discord.listen.post_check.advisor_url": "msgCheckUrl",
+    "discord.listen.post_check.advisor_model": "msgCheckModel" };
+  function codeNode(code) {                      // the control a refusal's key path names, if one stands for it
+    const sheet = msg.sheet;
+    if (sheet && code.startsWith("discord.listen.server.")) return $("sheetOnly");
+    if (sheet && code.startsWith("discord.listen.place." + sheet.id + ".")) {
+      const key = code.slice(("discord.listen.place." + sheet.id + ".").length);
+      const item = sheet.items.find((it) => it.key && it.key.join(".") === key && !it.row.hidden);
+      return item ? item.node : null;
+    }
+    return CODE_CONTROLS[code] && shownNode($(CODE_CONTROLS[code])) ? $(CODE_CONTROLS[code]) : null;
+  }
+  function msgRefused(error) {                   // the card keeps what was typed, whatever the answer
+    if (error.status === 409) { toast(BUSY_WORDS, true); return; }
+    const message = String(error.message || error);
+    const node = error.status === 400 && error.code ? codeNode(error.code) : null;
+    if (node) { showError(node, message); node.focus(); }
+    else if (msg.sheet) { setText($("msgSheetError"), message); $("msgSheetError").hidden = false; }
+    toast(message, true);
+  }
+  async function msgSend(body, sent, saving) {
+    if (msg.busy) return null;
+    msgBusy(true, saving);
+    msg.seq++;
     try {
       const result = await postAction("/api/build_f/messengers", "messengers", body);
-      $("msgDiscordToken").value = ""; $("msgTelegramToken").value = "";
-      msgRows(result); msgFill(result);
-      const bad = Object.keys(MSG).filter((p) => (result.live || {})[p] && result.live[p].error);
-      $("msgNote").textContent = bad.length ? bad.map((p) => MSG[p] + ": " + result.live[p].error).join(" · ") : (done || "");
-      toast(bad.length ? "Saved — but a bot could not connect, see the row above." : (done || "Saved."), bad.length > 0);
-    } catch (error) { toast(String(error.message || error), true); }
+      msg.seq++;
+      msgRefill(result, sent || new Map(), false);
+      return result;
+    } catch (error) {
+      msgRefused(error);
+      return null;
+    } finally { msgBusy(false); }
   }
-  $("msgSave").addEventListener("click", () => msgSave({
-    discord: { token: $("msgDiscordToken").value.trim(), allowed_users: $("msgDiscordUsers").value, enabled: $("msgDiscordOn").checked },
-    telegram: { token: $("msgTelegramToken").value.trim(), allowed_users: $("msgTelegramUsers").value, enabled: $("msgTelegramOn").checked },
-  }, "Saved — bots are (re)connecting."));
-  $("msgDiscordClear").addEventListener("click", () => msgSave({ discord: { clear_token: true } }, "Discord token forgotten."));
-  $("msgTelegramClear").addEventListener("click", () => msgSave({ telegram: { clear_token: true } }, "Telegram token forgotten."));
-  loadMessengers(true);
-  setInterval(() => loadMessengers(false), 10000);
+  const restartWords = (restarted) => { const r = restarted || []; return r.length > 1 ? " Her bots are reconnecting." : r.length ? " Her " + (BOTS[r[0]] || r[0]) + " bot is reconnecting." : ""; };
+  function labelOf(path) {
+    const card = msgControls.find((c) => c.path.join(".") === path);
+    if (card) return card.label;
+    const item = msg.sheet && msg.sheet.items.find((it) => it.key && path.endsWith("." + it.key.join(".")));
+    return item ? item.label : path;
+  }
+  function savedWords(result, lines) {           // [toast, is an error]: what the save did, in the order of setup_ui 8.4
+    const saved = result.saved || {}, live = result.live || {};
+    for (const bot of Object.keys(BOTS)) {
+      const error = (live[bot] || {}).error;
+      if (error) { msg.note = BOTS[bot] + ": " + error; return ["Saved, but " + BOTS[bot] + " could not connect: " + error, true]; }
+    }
+    const unread = saved.unread || [];
+    if (unread.length) return ["Saved, but " + plural(unread.length, "value was", "values were") + " not read: " + unread[0] + ".", true];
+    let text = "Saved." + restartWords(saved.restarted);
+    const kept = Object.entries(saved.changed || {});
+    if (kept.length) text += " “" + labelOf(kept[0][0]) + "” was kept at " + showNumber(Number(kept[0][1])) + ", the nearest it can be.";
+    const never = saved.never_say;
+    if (never && lines) {
+      text += " " + plural(Number(never.added) || 0, "entry", "entries") + " added, " + (Number(never.total) || 0) + " in all.";
+      const again = (never.not_added || []).map((p) => (lines[p - 1] ? lines[p - 1].n : p));
+      if (again.length) text += again.length === 1 ? " Line " + again[0] + " was already on the list." : " Lines " + andList(again) + " were already on the list.";
+    }
+    const tripped = Object.keys(liveOf(result, "discord").tripped || {});
+    if ((saved.restarted || []).includes("discord") && tripped.length) text += " " + andList(tripped.map(chanTitle)) + (tripped.length === 1 ? " stays" : " stay") + " switched off.";
+    return [text, false];
+  }
+
+  // ── Save & connect: only what changed here, after its checks and questions ──
+  async function msgSaveCard() {
+    if (!msg.filled || msg.busy) return;
+    msg.note = "";
+    const failing = [];
+    for (const c of msgControls) {
+      // only what was changed here is checked; a decision server's address also when its advisor was just chosen
+      if (!shownNode(c.node) || !(changed(c) || (c.checkWith && changed(msgById[c.checkWith])))) continue;
+      const problem = c.check();
+      if (problem) { showError(c.node, problem); failing.push(c); }
+    }
+    if (failing.length) {
+      msg.note = "Not saved: " + plural(failing.length, "field needs", "fields need") + " a look.";
+      msgPaint();
+      toast(msg.note, true);
+      failing[0].node.focus();
+      return;
+    }
+    const body = {}, sent = new Map();          // each control sent, and what it held when it was sent
+    for (const c of msgControls) if (changed(c)) { c.write(body, c.value()); sent.set(c.id, JSON.stringify(c.value())); }
+    for (const [byId, waitId] of [["msgChimeBy", "msgChimeWait"], ["msgCheckBy", "msgCheckWait"]]) {
+      const wait = msgById[waitId];            // a new advisor: a wait saved for the old one follows the new one again
+      if (sent.has(byId) && !sent.has(waitId) && shownNode(wait.node) && wait.value() === null && wait.saved !== null) { put(body, wait.path, null); sent.set(waitId, JSON.stringify(null)); }
+    }
+    if (!sent.size) { toast("Nothing changed yet."); return; }
+    if (sent.has("msgPublicOn") && $("msgPublicOn").checked && !idOf($("msgDiscordOwner").value) && !(msg.loaded.discord || {}).owner_effective
+        && !confirm("Channels open to everyone stay closed until she knows which account is you. Switch them on anyway?")) return;
+    for (const [id, what] of [["msgChimeUrl", "the channel's last few messages"], ["msgCheckUrl", "her answers and the messages they reply to"]]) {
+      const c = msgById[id];
+      if (!sent.has(id) || !c.value()) continue;
+      const host = remoteHost(c.value());
+      if (host) {
+        if (!confirm(host + " is not this PC. Send " + what + " there?")) return;
+        put(body, c.remotePath, true);
+      } else if (at(msg.loaded, c.remotePath) === true) put(body, c.remotePath, false);
+    }
+    const lines = sent.has("msgNeverSay") ? neverSayLines($("msgNeverSay").value) : null;
+    const result = await msgSend(body, sent, true);
+    if (!result) return;
+    const [text, isError] = savedWords(result, lines);
+    msgPaint();
+    toast(text, isError);
+  }
+  $("msgSave").addEventListener("click", async (event) => { await msgSaveCard(); focusNear(event, $("msgSave")); });
+  for (const type of ["input", "change"]) {
+    $("msgFields").addEventListener(type, (event) => {
+      if (!msg.filled) return;
+      const target = event.target;
+      if (type === "input" || target.tagName === "SELECT" || target.type === "checkbox") clearError(target);
+      if (type === "change" && target.id === "msgChimeBy") followAdvisor("msgChimeBy", "msgChimeWait", "chime");
+      if (type === "change" && target.id === "msgCheckBy") {
+        followAdvisor("msgCheckBy", "msgCheckWait", "post_check");
+        const url = at(msg.loaded, [...CP, "advisor_url"]);
+        if (target.value === "decide" && !$("msgCheckUrl").value.trim() && url) $("msgCheckUrl").value = url;    // sent with Save
+      }
+      msg.note = "";
+      msgPaint();
+    });
+  }
+  function followAdvisor(byId, waitId, use) {    // the wait box held the old advisor's wait: it takes the new one's
+    const by = msgById[byId], box = $(waitId), v = boxNumber(box);
+    if (v === null || v === waitDefault(use, by.previous)) box.value = showNumber(waitDefault(use, $(byId).value));
+    by.previous = $(byId).value;
+  }
+  $("msgDiscordOwnerUse").addEventListener("click", () => {
+    $("msgDiscordOwner").value = String((msg.loaded.discord || {}).owner_effective || "");
+    msgPaint();
+    $("msgDiscordOwner").focus();
+  });
+
+  // ── the acts that go at once ──
+  // After an act from the keyboard (or a screen reader) the focus stays on its button, or moves to a neighbour that
+  // stays when the refill took the button away, so it is not sent back to the top of the page. A click or a tap
+  // moves nothing, so no phone keyboard opens.
+  const usable = (node) => !!node && node !== document.body && node.isConnected && shownNode(node) && !node.disabled && node.getClientRects().length > 0;
+  function focusNear(event, button, ...neighbours) {
+    if (!event || event.detail !== 0 || usable(document.activeElement)) return;
+    const node = [button, ...neighbours].map((n) => (typeof n === "function" ? n() : n)).find(usable);
+    if (node) node.focus();
+  }
+  for (const bot of Object.keys(BOTS)) {
+    $("msg" + BOTS[bot] + "Clear").addEventListener("click", async (event) => {
+      if (!confirm("Forget the " + BOTS[bot] + " bot token? Her " + BOTS[bot] + " bot goes offline until you paste one again.")) return;
+      if (await msgSend({ [bot]: { clear_token: true } })) toast(BOTS[bot] + " token forgotten.");
+      focusNear(event, $("msg" + BOTS[bot] + "Clear"), $("msg" + BOTS[bot] + "Token"));
+    });
+  }
+  $("msgNeverSayClear").addEventListener("click", async (event) => {
+    const n = Number(listenOf(msg.loaded).never_say) || 0;
+    if (!confirm(n === 1 ? "Clear the never-say entry? It cannot be shown or brought back."
+      : "Clear all " + n + " never-say entries? They cannot be shown or brought back.")) return;
+    if (await msgSend({ discord: { listen: { clear_never_say: true } } })) toast("Never-say list cleared.");
+    focusNear(event, $("msgNeverSayClear"), $("msgNeverSay"));
+  });
+  $("msgReconnect").addEventListener("click", async (event) => {
+    if (await msgSend({ discord: { reconnect: true } })) toast("Her Discord bot is reconnecting.");
+    focusNear(event, $("msgReconnect"), $("msgListenOn"));
+  });
+  async function msgTest(use) {
+    const ids = use === "chime" ? ["msgChimeBy", "msgChimeModel", "msgChimeUrl", "msgChimeWait"] : ["msgCheckBy", "msgCheckModel", "msgCheckUrl", "msgCheckWait"];
+    if (ids.some((id) => changed(msgById[id]))) { toast("Save first: Test asks the saved advisor."); return; }
+    if (msg.busy) return;
+    msgBusy(true);
+    try {
+      const r = await postAction("/api/build_f/messengers/advisor_test", "messengers", { use: use === "chime" ? "chime" : "post" });
+      const why = bare(r.why) || "nothing came back";
+      if (r.answered) toast("Answered in " + r.ms + " ms.");
+      else toast(/^no answer\b/i.test(why) ? capital(why) + "." : "No answer: " + why + ".", true);   // "No answer within 2 s."
+    } catch (error) { msgRefused(error); }
+    finally { msgBusy(false); }
+  }
+  for (const [id, use] of [["msgChimeTest", "chime"], ["msgChimeTestUrl", "chime"], ["msgCheckTest", "post_check"], ["msgCheckTestUrl", "post_check"]]) {
+    $(id).addEventListener("click", async (event) => { await msgTest(use); focusNear(event, $(id)); });
+  }
+  for (const listId of ["msgRules", "msgOpen"]) {
+    $(listId).addEventListener("click", async (event) => {
+      const button = event.target.closest("button");
+      if (!button || button.disabled) return;
+      if (button.dataset.open) openSheet({ id: button.dataset.open, kind: button.dataset.kind, opener: button });
+      else if (button.dataset.reopen) {
+        const id = button.dataset.reopen, title = chanTitle(id);
+        if (await msgSend({ discord: { reopen: [id] } })) toast(title + " is switched back on.");
+        focusNear(event, () => document.querySelector('[data-reopen="' + id + '"]'), () => document.querySelector('[data-open="' + id + '"]'));
+      } else if (button.dataset.hear) {
+        const sid = button.dataset.hear, name = serverName(sid);
+        if (await msgSend({ discord: { listen: { server: { [sid]: null } } } })) toast("She hears " + name + " again.");
+        focusNear(event, () => document.querySelector('[data-hear="' + sid + '"]'), $("msgRulesAdd"), $("msgListenOn"));
+      }
+    });
+  }
+  // A pick in the select's list (a click, a tap, a phone's picker, Enter in the open list) opens the editor at once.
+  // An arrow key or a typed letter on the closed select only moves through the options, as Windows lets it, and
+  // Enter, or Space on a chosen option, then opens the editor for the option shown.
+  const BROWSE_KEYS = /^(ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/;
+  for (const [id, kind] of [["msgRulesAdd", "rules"], ["msgOpenAdd", "open"]]) {
+    const select = $(id);
+    let browsing = false;
+    const openChosen = () => {
+      const value = select.value;
+      select.value = "";
+      browsing = false;
+      if (value) openSheet({ id: value === "paste" ? "" : value, kind, paste: value === "paste", opener: select });
+    };
+    select.addEventListener("keydown", (event) => {
+      if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+      if (event.key === "Enter" || (event.key === " " && select.value)) {
+        if (select.value) { event.preventDefault(); openChosen(); }
+        return;
+      }
+      const list = event.key === " " || event.key === "F4" || (event.altKey && /^Arrow(Up|Down)$/.test(event.key));   // they open the list
+      browsing = !list && (BROWSE_KEYS.test(event.key) || (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey));
+    });
+    select.addEventListener("pointerdown", () => { browsing = false; });
+    select.addEventListener("change", () => { if (!browsing) openChosen(); });
+    select.addEventListener("blur", () => { if (!msg.sheet) { select.value = ""; browsing = false; } });   // nothing half chosen stays
+    select.addEventListener("focus", () => { if (!msg.channelsWait && Date.now() - msg.channelsAt > 10000) msgChannels(); });
+  }
+
+  // ── the channel editor: works on a copy of the saved entry and saves its own channel at once ──
+  function readiness(sheet) {
+    const s = msg.loaded, live = liveOf(s, "discord"), ready = live.public_ready || {};
+    const checkBy = $("msgCheckBy").value, waiver = sheet.items.find((it) => it.waiver && !it.row.hidden);
+    const waived = !!waiver && waiver.value() === (waiver.id === "sheetUnchecked");
+    const count = Number(listenOf(s).never_say) || 0;
+    const blocking = [], until = [], warnings = [];
+    if (listenOf(s).public_enabled !== true) {   // switched on in the card only: every open channel stays closed
+      blocking.push("“Channels open to everyone” is not saved yet");
+      until.push("you save the card with it switched on");
+    }
+    if (!(s.discord || {}).owner_effective) { blocking.push("she does not know which account is you"); until.push("she knows which account is you"); }
+    // public_ready.brain is false while her brain is not linked too (the service's own "her brain is not linked", the
+    // words of the row and the card's alert): only a linked brain that does not say it keeps audiences apart is an older one
+    if (ready.brain !== true && s.brain !== true) { blocking.push("her brain is not linked"); until.push("her brain is linked"); }
+    else if (ready.brain !== true) { blocking.push("her brain is older than this service"); until.push("OpenAmika is updated and restarted"); }
+    // what checks her answers as saved: the status reads that one, not the choice still to be saved
+    const savedBy = (listenOf(s).post_check || {}).advisor || (limits().post_check || {}).default_advisor;
+    if (!waived && checkBy === "never") { blocking.push("nothing checks her answers"); until.push("a check is chosen"); }
+    else if (!waived && savedBy && checkBy !== savedBy) { blocking.push("the check you chose is not saved yet"); until.push("you save the card"); }
+    else if (!waived && ready.check !== true && ready.check_unasked) {      // only a save fixes it: no address, or none allowed
+      // the service's reason holds a colon of its own: in a list of items its cause goes in brackets
+      blocking.push((bare(ready.check_problem) || "her post check cannot be asked").replace(/^(her post check cannot be asked): (.+)$/, "$1 ($2)"));
+      until.push("her post check can be asked");
+    } else if (!waived && ready.check !== true) { blocking.push("her post check did not answer"); until.push("her post check answers again"); }
+    if (!count) warnings.push("the never-say list is empty");
+    if (String(live.listen || "").startsWith("mention-only")) warnings.push("Discord has not granted the Message Content Intent");
+    // her bot's own reach, from the channel listing: a permission can be given later, so neither blocks a save
+    const info = sheet.id ? chanInfo(sheet.id) : null, access = [];
+    if (sheet.id && msg.channels && msg.channels.connected && !info) access.push(["her bot cannot see this channel", "Her bot cannot see this channel."]);
+    else if (info && info.channel.can_send === false) access.push(["her bot cannot write here", cannotWrite(info.channel)]);
+    return { blocking, until, warnings, access, waived, count };
+  }
+  // The opened channel's own state, as its row on the card says it: switched itself off, paused by a spent budget, or
+  // closed for a reason the checklist does not name. While any of these holds the editor never says "Ready".
+  function channelState(sheet, r) {
+    if (!sheet.id || sheet.isNew) return [];
+    const live = liveOf(msg.loaded, "discord"), out = [];
+    if ((live.tripped || {})[sheet.id]) out.push("Switched itself off: " + bare(live.tripped[sheet.id]) + ".");
+    if ((live.paused || {})[sheet.id]) out.push("Paused: " + bare(live.paused[sheet.id]) + ".");
+    if ((live.blocked || {})[sheet.id] && !r.blocking.length) out.push("Closed: " + bare(live.blocked[sheet.id]) + ".");
+    return out;
+  }
+  // "Not ready" only while something closes the channel (D2); with only warnings strangers are answered there, so it
+  // says "Ready, but …". Her bot's reach (it cannot see the channel, or write in it) is a sentence of its own.
+  function readyWords(sheet) {
+    const r = readiness(sheet), own = [...channelState(sheet, r), ...r.access.map(([, sentence]) => sentence)];
+    if (!own.length && !r.blocking.length && !r.warnings.length) {
+      return ["Ready: she knows which account is you, her answers are " + (r.waived ? "not checked" : "checked") + " and " +
+        plural(r.count, "never-say entry is", "never-say entries are") + " saved.", false];
+    }
+    const missing = r.blocking.length
+      ? "Not ready: " + andList([...r.blocking, ...r.warnings]) + ". She stays deaf here until " + andList(r.until) + "."
+      : !r.warnings.length ? "" : own.length ? capital(andList(r.warnings)) + "." : "Ready, but " + andList(r.warnings) + ".";
+    return [[...own, missing].filter(Boolean).join(" "), true];
+  }
+  function sheetTitle(sheet) {
+    if (sheet.paste && !sheet.id) return "A channel by its id";
+    return chanTitle(sheet.id);
+  }
+  function paintSheetTitle(sheet) {              // one line: an id in the narrower digits, a long name cut (the whole is its title)
+    const node = $("msgSheetTitle"), text = sheetTitle(sheet), id = /^Channel ([0-9]+)$/.exec(text);
+    if (node.textContent === text) return;
+    node.replaceChildren(...(id ? ["Channel ", el("span", { class: "msg-id", text: id[1] })] : [text]));
+    node.title = text;
+  }
+  function sheetMeta(sheet) {
+    const where = sheet.server ? sheet.server.name || "Server " + sheet.server.id : "Server not known";
+    return where + " · " + (sheet.open ? (sheet.isNew ? "opening to everyone" : "open to everyone") : (sheet.isNew ? "new" : "people on your list"));
+  }
+  function openSheet(opts) {
+    if (!msg.loaded || $("msgSheet").open) return;   // a closed editor whose close event is still to come is done
+    const s = msg.loaded, L = listenOf(s), lim = limits(), open = opts.kind === "open";
+    const saved = opts.id && (L.places || {})[opts.id] ? copy(L.places[opts.id]) : null;
+    const flags = ((lim.place || {}).flags || {})[open ? "humans" : "allowlist"] || {};
+    const info = opts.id ? chanInfo(opts.id) : null;
+    const sheet = msg.sheet = { open, id: opts.id || "", paste: !!opts.paste, opener: opts.opener, saved, isNew: !saved,
+      entry: saved ? copy(saved) : open ? { hear: "humans" } : {}, items: [], server: info ? info.server : null };
+    const listening = () => $("msgListenOn").checked;
+    const item = (spec) => { sheet.items.push(spec); return spec; };
+    const hintP = (id, text) => (text ? el("p", { class: "card-hint", id: id + "Hint", text }) : null);
+    function swItem(id, key, label, hint, more) {
+      const input = el("input", { type: "checkbox", role: "switch", id, "aria-describedby": hint ? id + "Hint" : null });
+      const row = el("div", { class: "msg-item" }, el("label", { class: "msg-set" }, el("span", { class: "msg-name", text: label }),
+        el("span", { class: "switch" }, input, el("span", { class: "track" }))), hintP(id, hint));
+      const def = flags[key.join(".")] === true, given = at(sheet.entry, key);
+      input.checked = typeof given === "boolean" ? given : def;
+      return item({ id, key, label, row, node: input, def, initial: input.checked, value: () => input.checked,
+        write: (entry) => (input.checked === def ? drop(entry, key) : put(entry, key, input.checked)), ...more });
+    }
+    function numItem(id, key, label, limitPath, placeholder, whole, hint, more) {
+      const range = rangeOf(limitPath);
+      const input = el("input", { type: "number", id, min: range[0], max: range[1], step: whole ? "1" : range[1] <= 1 ? "0.05" : "1",
+        placeholder: showNumber(placeholder), "aria-describedby": hint ? id + "Hint" : null });
+      const given = at(sheet.entry, key);
+      input.value = showNumber(given);
+      const row = el("div", { class: "msg-item" }, el("div", { class: "msg-set" }, el("label", { class: "msg-name", for: id, text: label }), input), hintP(id, hint));
+      return item({ id, key, label, row, node: input, initial: input.value.trim(), value: () => input.value.trim(),
+        check: () => { const v = boxNumber(input); return v === null ? "" : numberProblem(v, rangeOf(limitPath, input), whole); },
+        write: (entry) => (input.value.trim() === "" ? drop(entry, key) : put(entry, key, Number(input.value))), ...more });
+    }
+    function mutedItem() {
+      const id = "sheetMuted", input = el("input", { type: "text", id, autocomplete: "off", spellcheck: "false", placeholder: "ids, separated by commas", "aria-describedby": id + "Hint" });
+      input.value = (Array.isArray(sheet.entry.muted) ? sheet.entry.muted : []).map(String).join(", ");
+      const row = el("div", { class: "field" }, el("label", { for: id, text: "Ignored accounts (user ids)" }), input, hintP(id, "Their messages here are as if never written."));
+      return item({ id, key: ["muted"], label: "Ignored accounts (user ids)", row, node: input, initial: idList(input.value), value: () => idList(input.value),
+        check: () => { const bad = idPieces(input.value).find((p) => !idOf(p)); return bad === undefined ? "" : "Not a user id: “" + bad + "”. Ids are digits only, separated by commas."; },
+        write: (entry) => { const ids = idList(input.value); if (ids.length) put(entry, ["muted"], ids); else drop(entry, ["muted"]); } });
+    }
+    function onlyItem() {
+      const it = swItem("sheetOnly", ["only_places"], "Only listed channels there", " ", { only: true, shown: () => !!sheet.server, write: () => {} });
+      it.place = () => {                       // the switch belongs to the server: the same state in each of its channels
+        const sid = sheet.server && String(sheet.server.id);
+        it.node.checked = it.initial = !!sid && at(listenOf(msg.loaded), ["servers", sid, "only_places"]) === true;
+        setText($("sheetOnlyHint") || it.row.querySelector("p"), sheet.server ? "On " + (sheet.server.name || "Server " + sid) + " she then hears nothing outside the channels listed on this card, an @mention included." : "");
+      };
+      it.place();
+      return it;
+    }
+    const cardValue = (path, limitPath) => { const v = at(s, path); return typeof v === "number" ? v : rangeOf(limitPath)[2]; };
+    const nodes = [];
+    if (sheet.paste) {
+      const input = el("input", { type: "text", id: "sheetChannelId", inputmode: "numeric", maxlength: "20", autocomplete: "off", spellcheck: "false", "aria-describedby": "sheetChannelIdHint" });
+      nodes.push(el("div", { class: "field" }, el("label", { for: "sheetChannelId", text: "Channel id" }), input,
+        el("p", { class: "card-hint", id: "sheetChannelIdHint", text: "In Discord: Settings → Advanced → Developer Mode, then right-click the channel → Copy Channel ID." })));
+      input.addEventListener("input", () => {
+        sheet.id = idOf(input.value);
+        const known = sheet.id ? chanInfo(sheet.id) : null;
+        sheet.server = known ? known.server : null;
+        const only = sheet.items.find((it) => it.only);
+        if (only) only.place();
+        paintSheetTitle(sheet);
+        setText($("msgSheetMeta"), sheetMeta(sheet));
+        sheetLayout();
+      });
+    }
+    nodes.push(el("p", { class: "card-hint", id: "sheetListenOff", text: "Server channels are off: here she answers only an @mention or a reply. The rules that need listening show when it is on." }));
+    const more = [];
+    if (open) {
+      nodes.push(el("p", { class: "card-hint", id: "sheetReady", role: "status" }));
+      // a channel that switched itself off is switched back on here too, as from its row on the card
+      const reopen = el("button", { type: "button", class: "btn small", id: "sheetReopen", "data-act": "1", text: "Switch back on" });
+      reopen.addEventListener("click", async (event) => {
+        if (msg.busy || !sheet.id) return;
+        const title = sheetTitle(sheet);
+        if (await msgSend({ discord: { reopen: [sheet.id] } })) toast(title + " is switched back on.");
+        focusNear(event, $("sheetReopen"), $("msgSheetCancel"));
+      });
+      nodes.push(el("div", { class: "msg-item", id: "sheetReopenItem", hidden: "" }, reopen));
+      const check = swItem("sheetCheck", ["post_check", "enabled"], "Check her answers here", " ", { waiver: true, shown: () => $("msgCheckBy").value !== "never",
+        write: (entry) => { if (check.node.checked) { drop(entry, ["post_check", "enabled"]); drop(entry, ["unchecked"]); } else { put(entry, ["post_check", "enabled"], false); put(entry, ["unchecked"], true); } } });
+      swItem("sheetUnchecked", ["unchecked"], "Open it without a check", "Nothing checks her answers. Off: she stays deaf here until you choose a check.",
+        { waiver: true, shown: () => $("msgCheckBy").value === "never" });
+      // Off, "Answers to bots in a row" counts nothing, and the service does not read it there: it goes with the switch.
+      const bots = swItem("sheetBots", ["answer_bots"], "Let other bots talk to her here", "A bot that @mentions her or replies to her gets an answer. It still cannot DM her.",
+        { write: (entry) => { if (bots.node.checked === bots.def) drop(entry, ["answer_bots"]); else put(entry, ["answer_bots"], bots.node.checked);
+          if (!bots.node.checked) drop(entry, ["bot_turns"]); } });
+      swItem("sheetRemember", ["remember"], "Remember what is said here", "Off: nothing said here goes into her memory.");
+      nodes.push(...sheet.items.map((it) => it.row));
+      nodes.push(mutedItem().row, onlyItem().row);
+      const join = swItem("sheetJoin", ["chime", "enabled"], "Join in without being asked here", null, { shown: listening });
+      const trip = swItem("sheetTrip", ["trip", "enabled"], "Step in when it goes wrong", "Ignores an account after held-back answers, and switches this channel off when that spreads or she posts far too fast.");
+      const joining = () => listening() && join.node.checked && !join.row.hidden, tripping = () => trip.node.checked;
+      more.push(
+        swItem("sheetNameWake", ["name_wake"], "Her name calls her here", null, { shown: listening }),
+        swItem("sheetReplyTo", ["reply_to"], "Answer as a Discord reply", null),
+        numItem("sheetTurns", ["per_person", "turns"], "Answers per person", ["place", "per_person", "turns"], rangeOf(["place", "per_person", "turns"])[2], true),
+        numItem("sheetTurnsWindow", ["per_person", "window_s"], "Per person, within (s)", ["place", "per_person", "window_s"], rangeOf(["place", "per_person", "window_s"])[2], false),
+        numItem("sheetBudgetHour", ["budget", "per_hour"], "Answers an hour here", ["place", "budget", "per_hour"], rangeOf(["place", "budget", "per_hour"])[2], true),
+        numItem("sheetBudgetDay", ["budget", "per_day"], "Answers a day here", ["place", "budget", "per_day"], rangeOf(["place", "budget", "per_day"])[2], true),
+        numItem("sheetWindow", ["continue_window_s"], "Follow-ups count for (s)", ["place", "continue_window_s"], rangeOf(["place", "continue_window_s"])[2], false, null, { shown: listening }),
+        numItem("sheetContext", ["context_messages"], "Background messages", ["listen", "context_messages"], cardValue([...LP, "context_messages"], ["listen", "context_messages"]), true, null, { shown: listening }),
+        numItem("sheetContextAge", ["context_max_age_s"], "Background kept for (s)", ["listen", "context_max_age_s"], cardValue([...LP, "context_max_age_s"], ["listen", "context_max_age_s"]), false, null, { shown: listening }),
+        numItem("sheetMaxChars", ["max_chars"], "Longest message she reads", ["place", "max_chars"], rangeOf(["place", "max_chars"])[2], true, "In characters. A longer message is cut there."),
+        numItem("sheetMaxWait", ["max_wait_s"], "Drop a message after (s)", ["place", "max_wait_s"], rangeOf(["place", "max_wait_s"])[2], false, "A message that waited longer for her is not answered."),
+        numItem("sheetCaution", ["post_check", "caution"], "Caution here (0 to 1)", ["post_check", "caution"], cardValue([...PP, "caution"], ["post_check", "caution"]), false, null,
+          { shown: () => !check.row.hidden && check.node.checked }),
+        numItem("sheetBotTurns", ["bot_turns"], "Answers to bots in a row", ["place", "bot_turns"], rangeOf(["place", "bot_turns"])[2], true, "Then she is quiet toward bots until a person speaks.", { shown: () => bots.node.checked }),
+        join,
+        numItem("sheetEagerness", ["chime", "eagerness"], "How readily here (0 to 1)", ["chime", "eagerness"], cardValue([...CP, "eagerness"], ["chime", "eagerness"]), false, "Any number here gives this channel its own count of joins.", { shown: joining }),
+        numItem("sheetCooldown", ["chime", "cooldown_s"], "Pause between joins (s)", ["chime", "cooldown_s"], cardValue([...CP, "cooldown_s"], ["chime", "cooldown_s"]), false, null, { shown: joining }),
+        numItem("sheetPerHour", ["chime", "per_hour"], "Joins an hour, at most", ["chime", "per_hour"], cardValue([...CP, "per_hour"], ["chime", "per_hour"]), true, null, { shown: joining }),
+        numItem("sheetAsks", ["chime", "asks_per_hour"], "Questions an hour", ["chime", "asks_per_hour"], cardValue([...CP, "asks_per_hour"], ["chime", "asks_per_hour"]), true, null, { shown: joining }),
+        trip,
+        numItem("sheetHeld", ["trip", "held"], "Ignore an account after", ["place", "trip", "held"], rangeOf(["place", "trip", "held"])[2], true, "Held-back answers to it. 0: nobody is ignored.", { shown: tripping }),
+        numItem("sheetTripWindow", ["trip", "window_s"], "Held-back answers within (s)", ["place", "trip", "window_s"], rangeOf(["place", "trip", "window_s"])[2], false, null, { shown: tripping }),
+        numItem("sheetQuiet", ["trip", "quiet_s"], "Ignore it for (s)", ["place", "trip", "quiet_s"], rangeOf(["place", "trip", "quiet_s"])[2], false, null, { shown: tripping }),
+        numItem("sheetAccounts", ["trip", "accounts"], "Switch off after (accounts)", ["place", "trip", "accounts"], rangeOf(["place", "trip", "accounts"])[2], true, null, { shown: tripping }),
+        numItem("sheetSends", ["trip", "sends"], "Switch off after (messages)", ["place", "trip", "sends"], rangeOf(["place", "trip", "sends"])[2], true, "Her own messages. A loop posts far more than a talk does.", { shown: tripping }),
+        numItem("sheetSendsWindow", ["trip", "sends_window_s"], "Her messages within (s)", ["place", "trip", "sends_window_s"], rangeOf(["place", "trip", "sends_window_s"])[2], false, null, { shown: tripping }));
+    } else {
+      swItem("sheetNameWake", ["name_wake"], "Her name calls her here", null, { shown: listening });
+      swItem("sheetReplyTo", ["reply_to"], "Answer as a Discord reply", "Her first message is a reply to the one it answers, which notifies its author.");
+      const select = el("select", { id: "sheetJoin" },
+        el("option", { value: "", text: "As everywhere" }), el("option", { value: "yes", text: "Yes" }), el("option", { value: "no", text: "No" }));
+      const given = at(sheet.entry, ["chime", "enabled"]);
+      select.value = given === true ? "yes" : given === false ? "no" : "";
+      item({ id: "sheetJoin", key: ["chime", "enabled"], label: "Join in here", node: select, initial: select.value, value: () => select.value, shown: listening,
+        row: el("div", { class: "msg-item" }, el("div", { class: "msg-set wide" }, el("label", { class: "msg-name", for: "sheetJoin", text: "Join in here" }), select)),
+        write: (entry) => (select.value === "" ? drop(entry, ["chime", "enabled"]) : put(entry, ["chime", "enabled"], select.value === "yes")) });
+      nodes.push(...sheet.items.map((it) => it.row));
+      nodes.push(mutedItem().row, onlyItem().row);
+      // its joining numbers only where she joins in here: "Yes", or "As everywhere" while the card's switch is on
+      const joining = () => listening() && (select.value === "yes" || (select.value === "" && $("msgChimeOn").checked));
+      more.push(
+        numItem("sheetWindow", ["continue_window_s"], "Follow-ups count for (s)", ["listen", "continue_window_s"], cardValue([...LP, "continue_window_s"], ["listen", "continue_window_s"]), false, null, { shown: listening }),
+        numItem("sheetContext", ["context_messages"], "Background messages", ["listen", "context_messages"], cardValue([...LP, "context_messages"], ["listen", "context_messages"]), true, null, { shown: listening }),
+        numItem("sheetContextAge", ["context_max_age_s"], "Background kept for (s)", ["listen", "context_max_age_s"], cardValue([...LP, "context_max_age_s"], ["listen", "context_max_age_s"]), false, null, { shown: listening }),
+        numItem("sheetEagerness", ["chime", "eagerness"], "How readily here (0 to 1)", ["chime", "eagerness"], cardValue([...CP, "eagerness"], ["chime", "eagerness"]), false, "Any number here gives this channel its own count of joins.", { shown: joining }),
+        numItem("sheetCooldown", ["chime", "cooldown_s"], "Pause between joins (s)", ["chime", "cooldown_s"], cardValue([...CP, "cooldown_s"], ["chime", "cooldown_s"]), false, null, { shown: joining }),
+        numItem("sheetPerHour", ["chime", "per_hour"], "Joins an hour, at most", ["chime", "per_hour"], cardValue([...CP, "per_hour"], ["chime", "per_hour"]), true, null, { shown: joining }),
+        numItem("sheetAsks", ["chime", "asks_per_hour"], "Questions an hour", ["chime", "asks_per_hour"], cardValue([...CP, "asks_per_hour"], ["chime", "asks_per_hour"]), true, null, { shown: joining }));
+    }
+    nodes.push(el("details", { class: "msg-more", id: "sheetMore" }, el("summary", { text: "More rules for this channel" }),
+      el("div", { class: "msg-more-body" }, ...more.map((it) => it.row))));
+    $("msgSheetBody").replaceChildren(...nodes);
+    paintSheetTitle(sheet);
+    setText($("msgSheetMeta"), sheetMeta(sheet));
+    $("msgSheetError").hidden = true;
+    $("msgSheetRemove").hidden = sheet.isNew;
+    for (const id of ["msgSheetSave", "msgSheetRemove"]) $(id).disabled = msg.busy || !!msg.down;
+    sheetLayout();
+    $("msgSheet").showModal();
+    const first = [...$("msgSheetBody").querySelectorAll("input, select, textarea, summary")].find((node) => shownNode(node) && node.getClientRects().length);
+    if (first) first.focus();                    // the focus starts on its first control; Tab stays inside the dialog
+  }
+  function sheetLayout() {
+    const sheet = msg.sheet;
+    if (!sheet) return;
+    $("sheetListenOff").hidden = $("msgListenOn").checked;
+    for (const it of sheet.items) it.row.hidden = !!it.shown && !it.shown();
+    const check = sheet.items.find((it) => it.id === "sheetCheck");
+    if (check) setHint($("sheetCheckHint"), check.node.checked ? "" : "Her answers here are posted unchecked.", true);
+    if (sheet.open) {
+      const [text, warn] = readyWords(sheet);
+      setText($("sheetReady"), text);
+      $("sheetReady").classList.toggle("msg-warn", warn);
+      $("sheetReopenItem").hidden = !(sheet.id && !sheet.isNew && (liveOf(msg.loaded, "discord").tripped || {})[sheet.id]);
+    }
+  }
+  function pasteProblem(text) {
+    const id = idOf(text);
+    if (!id) return "A channel id is digits only, like 123456789012345678.";
+    if (Object.prototype.hasOwnProperty.call(listenOf(msg.loaded).places || {}, id)) return "That channel is already on this card: close this and press its name.";
+    const server = serverOf(id);
+    return server ? "That is the id of the server " + (server.name || id) + ", not of a channel." : "";
+  }
+  function closeSheet(focus) {
+    if (msg.sheet) msg.sheet.focusAfter = focus;
+    if ($("msgSheet").open) $("msgSheet").close();
+  }
+  $("msgSheet").addEventListener("close", () => {
+    if ($("msgSheet").open) return;              // late, and another channel's editor is open by now
+    const sheet = msg.sheet;
+    msg.sheet = null;
+    if (!sheet) return;
+    const target = (typeof sheet.focusAfter === "function" ? sheet.focusAfter() : null)
+      || (sheet.opener && sheet.opener.isConnected ? sheet.opener : sheet.id && document.querySelector('[data-open="' + sheet.id + '"]'));
+    if (target) target.focus();
+  });
+  $("msgSheetCancel").addEventListener("click", () => closeSheet());
+  for (const type of ["input", "change"]) {
+    $("msgSheetBody").addEventListener(type, (event) => {
+      if (type === "input" || event.target.tagName === "SELECT" || event.target.type === "checkbox") clearError(event.target);
+      $("msgSheetError").hidden = true;
+      sheetLayout();
+    });
+  }
+  $("msgSheetSave").addEventListener("click", async () => {
+    const sheet = msg.sheet;
+    if (!sheet || msg.busy) return;
+    const failing = [];
+    if (sheet.paste) {
+      const problem = pasteProblem($("sheetChannelId").value);
+      if (problem) { showError($("sheetChannelId"), problem); failing.push($("sheetChannelId")); }
+    }
+    for (const it of sheet.items) {
+      const problem = !it.row.hidden && it.check ? it.check() : "";
+      if (problem) { showError(it.node, problem); failing.push(it.node); }
+    }
+    if (failing.length) { failing[0].focus(); return; }
+    const entry = copy(sheet.entry);
+    for (const it of sheet.items) if (!it.only && !it.row.hidden && !same(it.value(), it.initial)) it.write(entry);   // an untouched control keeps its key
+    const only = sheet.items.find((it) => it.only);
+    const onlyChanged = !!only && !only.row.hidden && only.value() !== only.initial;
+    if (!sheet.isNew && same(entry, sheet.saved) && !onlyChanged) { closeSheet(); toast("Nothing changed."); return; }
+    const title = sheetTitle(sheet);
+    let deaf = "";                              // the toast does not call a channel open that stays closed
+    if (sheet.open) {
+      const r = readiness(sheet), warnings = [...r.access.map(([words]) => words), ...r.warnings];
+      if (r.blocking.length && !confirm(title + " is not ready: " + andList([...r.blocking, ...warnings]) + ". Save it anyway? She stays deaf there until " + andList(r.until) + ".")) return;
+      if (!r.blocking.length && warnings.length && !confirm(capital(andList(warnings)) + ". Open " + title + " anyway?")) return;
+      if (r.blocking.length) deaf = " She stays deaf there until " + andList(r.until) + ".";
+    }
+    const listen = { place: { [sheet.id]: entry } };
+    if (onlyChanged) listen.server = { [String(sheet.server.id)]: only.value() ? { only_places: true } : null };
+    const result = await msgSend({ discord: { listen } });
+    if (!result) return;
+    const id = sheet.id;
+    closeSheet(() => document.querySelector('[data-open="' + id + '"]'));
+    toast((sheet.open && sheet.isNew && !deaf ? title + " is open to everyone." : title + " saved." + deaf) + restartWords(((result.saved || {}).restarted || []).filter((p) => p === "discord")));
+  });
+  $("msgSheetRemove").addEventListener("click", async () => {
+    const sheet = msg.sheet;
+    if (!sheet || sheet.isNew || msg.busy) return;
+    const L = listenOf(msg.loaded), title = sheetTitle(sheet), sid = sheet.server ? String(sheet.server.id) : "";
+    const last = !!sid && at(L, ["servers", sid, "only_places"]) === true
+      && !Object.keys(L.places || {}).some((other) => other !== sheet.id && (chanInfo(other) || { server: {} }).server.id + "" === sid);
+    let question = sheet.open ? "Close " + title + " and remove its rules? Strangers there can no longer talk to her."
+      : "Remove the rules of " + title + "? It then follows your general settings.";
+    if (last) question += " It is the last listed channel on " + (sheet.server.name || "Server " + sid) + ", so she follows your general settings on that server again.";
+    if (!confirm(question)) return;
+    const list = sheet.open ? "msgOpen" : "msgRules";
+    const ids = [...$(list).querySelectorAll("[data-open]")].map((b) => b.dataset.open), at0 = ids.indexOf(sheet.id);
+    const next = ids[at0 + 1] || ids[at0 - 1];
+    const listen = { place: { [sheet.id]: null } };
+    if (last) listen.server = { [sid]: null };
+    if (!(await msgSend({ discord: { listen } }))) return;
+    closeSheet(() => (next && document.querySelector('[data-open="' + next + '"]')) || $(sheet.open ? "msgOpenAdd" : "msgRulesAdd"));
+    toast(sheet.open ? title + " is closed." : title + " removed.");
+  });
+
+  ["msgDiscordState", "msgTelegramState"].forEach((id) => { $(id).textContent = "Checking…"; });
+  msgLoad();
+  setInterval(msgLoad, 10000);
 })();

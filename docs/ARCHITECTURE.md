@@ -46,6 +46,14 @@ health-gated, logs in `logs/`), stopped by `Stop_OpenAmika.ps1` (Windows) or `st
 `logs/instance.json`. Ports, interpreters, TTS URL and the embedder block live in `settings.json`; the
 helpers' URLs, keys and start commands in `config/tools.json`.
 
+**Text her** (`messengers/service.py`, port 5215, [MESSENGERS.md](MESSENGERS.md)) is a second Socket.IO client of the
+brain next to the speech layer, holding the Discord and Telegram bots. Each message she answers becomes a brain
+`message` with a `channel`, her note for the turn in `context` and, on Discord, an `origin`: who wrote it, and which
+audience may be shown it later (`brain/f_origin.py`). The brain answers `busy` while a stage turn it may not discard
+is unprotected, and `dropped` when it discards one of the service's turns. For joining in, and for the check before
+she posts in a channel open to everyone, the service asks an advisor: her own model through the brain's
+`POST /api/build_f/advise`, or a decision server of your own.
+
 ## Her helpers and the paper doll
 
 Personal task agents (Hermes Agent, nanoMuse) are separate programs on the same PC. OpenAmika never embeds them:
@@ -94,8 +102,10 @@ exchange on her stage with a second Live2D model, the paper doll. Setup: [TOOLS.
 **Key contracts**
 - `po_contract.py` — one module installed identically in `brain/` and `speech/`: emotion vocabulary
   (69 keys), SFX names, deep/surface parsing, template self-check. Parity is test-enforced.
-- Socket protocol (brain↔speech): `message/inject/protect/commit/speech_done` in;
-  `begin/surface_chunk/surface_done/deep_chunk/deep_done/end/error` + `call_receipt` out.
+- Socket protocol (brain↔speech, brain↔messengers): `message/inject/protect/commit/speech_done` in (a messengers
+  `message` also carries `channel`, `context` and `origin`);
+  `begin/surface_chunk/surface_done/deep_chunk/deep_done/end/error` + `call_receipt` out, and `dropped` / `busy` to
+  the client whose turn it is.
 - Browser protocol (speech↔UI): `ready/partial/commit/ai_begin/ai_surface_done/ai_deep_done/ai_end/`
   `tts_audio/tts_sfx/ai_call_receipt/ai_timeline/...` (see `brain/PROTOCOL.md` and `/flow`).
 - Avatar feed: one `{audio, emotion, pause_after}` message per sentence — the atomic coupling that
@@ -109,6 +119,8 @@ exchange on her stage with a second Live2D model, the paper doll. Setup: [TOOLS.
 receipts, ledger; recall scores the vectors with numpy, `memory_numpy_recall: false` in `config/build_f.json`
 falls back to the per-item Python cosine),
 `brain/memories/` (rolling transcript), `logs/` (with `agent-<name>.log` for each helper the launcher or the
-brain started), `brain/.env`, `settings.json`, `config/tools.json`, `avatar/models/*` (her model, the paper doll).
+brain started), `brain/.env`, `settings.json`, `config/tools.json`, `config/messengers.json` (the bot tokens, the
+allow lists, the never-say list in the clear, a channel's own rules, her last chat), `avatar/models/*` (her model, the
+paper doll).
 The helpers keep their own data outside: Hermes in its home (`%LOCALAPPDATA%\hermes`), nanoMuse in its
 `data_dir` (`Nanomuse\data`).

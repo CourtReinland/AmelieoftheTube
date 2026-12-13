@@ -219,7 +219,7 @@
 
   <!-- you & amika -->
   <div class="oa-eyebrow rv" style="--d:9"><span>You &amp; Amika</span><i>二人</i></div>
-  <section class="tech-card rv" style="--d:9">
+  <section class="tech-card stack-sm rv" style="--d:9">
     <p class="card-hint" style="margin-bottom:12px">
       Who she lives with, and where. Her prompts say your name wherever <code>{user_name}</code> appears and your
       city wherever <code>{city}</code> does. The time zone is <b>her clock</b>: the time of day in her scenes, the
@@ -243,14 +243,20 @@
           <option value="rare">Rare (three times as long)</option>
           <option value="off">Off</option>
         </select></div>
-      <span class="card-hint" id="pSilenceNote" style="flex:2">Counted from the moment her voice stops.</span>
+      <span class="card-hint side-hint" id="pSilenceNote">Counted from the moment her voice stops.</span>
+    </div>
+    <div class="form-row" style="margin-bottom:12px; align-items:center;">
+      <label style="display:inline-flex;align-items:center;gap:10px;font-weight:600;">
+        <span class="switch"><input type="checkbox" role="switch" id="pRepeat" aria-describedby="pRepeatNote" disabled><span class="track"></span></span>
+        Skip what she just said</label>
+      <span class="card-hint side-hint under" id="pRepeatNote">She leaves out a line that only repeats what she said a moment ago. Off: only her quick line said again word for word is left out, as before.</span>
     </div>
     <div class="form-row" style="margin-bottom:12px;">
       <div class="field" style="flex:1"><label>Her first words may take (ms)</label>
         <input type="number" id="pVoiceFirst" min="500" max="60000" step="100"></div>
       <div class="field" style="flex:1"><label>Any one sentence may take (ms)</label>
         <input type="number" id="pVoiceSentence" min="500" max="60000" step="100"></div>
-      <span class="card-hint" id="pVoiceNote" style="flex:2">How long her voice may take. Past the first, the reply
+      <span class="card-hint side-hint" id="pVoiceNote">How long her voice may take. Past the first, the reply
         counts as started and her first words still play when they come; past the second, that sentence is
         skipped. Raise them if her voice shares a busy GPU.</span>
     </div>
@@ -305,63 +311,263 @@
 
   <!-- text her: Discord / Telegram bots -->
   <div class="oa-eyebrow rv" style="--d:10"><span>Text her · Discord &amp; Telegram</span><i>便り</i></div>
-  <section class="tech-card rv" style="--d:10">
-    <p class="card-hint" style="margin-bottom:12px">
-      Text her from your phone — words only, no voice. Make a bot, paste its token, put <b>your own user id</b> on
-      the allow list, and she answers that bot's DMs (in a Discord server: when @mentioned). Anyone not on the list
-      is told their id so you can add them. Tokens stay in <code>config/messengers.json</code> on this computer.
-      Her quick line and her real reply arrive as two messages; when she speaks first, it goes to the chat you last used.
-    </p>
-    <div id="msgRows"><div class="card-hint">Checking…</div></div>
-    <div class="oa-grid cols-2" style="margin-top:16px;">
-      <div>
-        <h3>Discord</h3>
-        <p class="card-hint" style="margin:6px 0 10px;">
-          <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Developer Portal</a> →
-          New Application → Bot → <i>Reset Token</i>. Invite it with the <code>bot</code> scope (no permissions needed
-          for DMs; <i>Send Messages</i> to use it in a server). Your id: Discord Settings → Advanced → Developer Mode,
-          then right-click your name → <i>Copy User ID</i>.
-          <b>The bot must share a server with you before a DM works:</b> invite it to a server of your own (any small
-          one you make is fine), then DM it there. The MekaHime Discord is not that server: her bot lives on yours.
-        </p>
-        <div class="field"><label>Bot token <span class="mono" id="msgDiscordHint"></span></label>
-          <input type="password" id="msgDiscordToken" autocomplete="off" placeholder="paste a token · blank keeps the saved one"></div>
-        <div class="field"><label>Allowed Discord user ids (comma-separated)</label>
-          <input type="text" id="msgDiscordUsers" placeholder="e.g. 123456789012345678"></div>
-        <div style="display:flex; align-items:center; gap:14px; margin-top:10px; flex-wrap:wrap;">
-          <label style="display:inline-flex;align-items:center;gap:10px;font-weight:600;">
-            <span class="switch"><input type="checkbox" id="msgDiscordOn"><span class="track"></span></span> Enabled
-          </label>
-          <button class="editorial-link" id="msgDiscordClear">Forget the token →</button>
+  <section class="tech-card msg-card rv" style="--d:10" id="msgCard">
+    <p class="card-hint" id="msgIntro">Text her from your phone, words only. Make a bot, paste its token and your own user id, and she answers its DMs.</p>
+    <p class="card-hint msg-error" id="msgAlert" role="status" hidden></p>
+    <fieldset class="msg-fields" id="msgFields" disabled>
+      <div class="msg-grid">
+
+        <div class="msg-part" id="msgDiscord">
+          <div class="msg-head">
+            <h3 id="msgDiscordTitle">Discord <span class="dot" id="msgDiscordDot" aria-hidden="true"></span></h3>
+            <label class="switch"><input type="checkbox" role="switch" id="msgDiscordOn" aria-label="Discord bot"
+              aria-describedby="msgDiscordState"><span class="track"></span></label>
+          </div>
+          <p class="card-hint msg-state" id="msgDiscordState" role="status"></p>
+          <p class="card-hint" id="msgDiscordHowto" hidden><a href="https://discord.com/developers/applications"
+            target="_blank" rel="noopener">Developer Portal</a> → New Application → Bot → <i>Reset Token</i>. Invite the
+            bot with the <code>bot</code> scope to a server of your own, then DM it there: a bot can only be DMed by
+            someone it shares a server with. The MekaHime Discord is not that server.</p>
+          <div class="field">
+            <label for="msgDiscordToken">Bot token <span class="mono" id="msgDiscordHint"></span></label>
+            <div class="msg-boxrow">
+              <input type="password" id="msgDiscordToken" autocomplete="off" spellcheck="false" placeholder="paste the bot's token">
+              <button type="button" class="btn small" id="msgDiscordClear" hidden>Forget</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="msgDiscordOwner">Your own Discord user id</label>
+            <div class="msg-boxrow">
+              <input type="text" id="msgDiscordOwner" inputmode="numeric" maxlength="20" autocomplete="off"
+                spellcheck="false" placeholder="e.g. 123456789012345678" aria-describedby="msgDiscordOwnerHint">
+              <button type="button" class="btn small" id="msgDiscordOwnerUse" hidden>Use listed id</button>
+            </div>
+            <p class="card-hint" id="msgDiscordOwnerHint"></p>
+          </div>
+          <div class="field">
+            <label for="msgDiscordUsers">Who may text her (user ids)</label>
+            <input type="text" id="msgDiscordUsers" autocomplete="off" spellcheck="false"
+              placeholder="ids, separated by commas" aria-describedby="msgDiscordUsersHint">
+            <p class="card-hint msg-warn" id="msgDiscordUsersHint" hidden>Nobody is on the list, so she answers no one.</p>
+          </div>
         </div>
-      </div>
-      <div>
-        <h3>Telegram</h3>
-        <p class="card-hint" style="margin:6px 0 10px;">
-          Message <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> → <code>/newbot</code> →
-          copy the token. Then send your bot <code>/id</code>: it answers with your user id — put it on the list below.
-        </p>
-        <div class="field"><label>Bot token <span class="mono" id="msgTelegramHint"></span></label>
-          <input type="password" id="msgTelegramToken" autocomplete="off" placeholder="paste a token · blank keeps the saved one"></div>
-        <div class="field"><label>Allowed Telegram user ids (comma-separated)</label>
-          <input type="text" id="msgTelegramUsers" placeholder="e.g. 123456789"></div>
-        <div style="display:flex; align-items:center; gap:14px; margin-top:10px; flex-wrap:wrap;">
-          <label style="display:inline-flex;align-items:center;gap:10px;font-weight:600;">
-            <span class="switch"><input type="checkbox" id="msgTelegramOn"><span class="track"></span></span> Enabled
-          </label>
-          <button class="editorial-link" id="msgTelegramClear">Forget the token →</button>
+
+        <div class="msg-part" id="msgTelegram">
+          <div class="msg-head">
+            <h3 id="msgTelegramTitle">Telegram <span class="dot" id="msgTelegramDot" aria-hidden="true"></span></h3>
+            <label class="switch"><input type="checkbox" role="switch" id="msgTelegramOn" aria-label="Telegram bot"
+              aria-describedby="msgTelegramState"><span class="track"></span></label>
+          </div>
+          <p class="card-hint msg-state" id="msgTelegramState" role="status"></p>
+          <p class="card-hint" id="msgTelegramHowto" hidden>Message <a href="https://t.me/BotFather" target="_blank"
+            rel="noopener">@BotFather</a> → <code>/newbot</code> → copy the token. Then send your bot <code>/id</code>:
+            it answers with your user id.</p>
+          <div class="field">
+            <label for="msgTelegramToken">Bot token <span class="mono" id="msgTelegramHint"></span></label>
+            <div class="msg-boxrow">
+              <input type="password" id="msgTelegramToken" autocomplete="off" spellcheck="false" placeholder="paste the bot's token">
+              <button type="button" class="btn small" id="msgTelegramClear" hidden>Forget</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="msgTelegramUsers">Who may text her (user ids)</label>
+            <input type="text" id="msgTelegramUsers" autocomplete="off" spellcheck="false"
+              placeholder="ids, separated by commas" aria-describedby="msgTelegramUsersHint">
+            <p class="card-hint" id="msgTelegramUsersHint">She takes every account on this list for you: list only yourself.</p>
+          </div>
+          <div class="msg-item msg-sep" id="msgSfxItem" hidden>
+            <label class="msg-set"><span class="msg-name">Her sounds as emoji</span>
+              <span class="switch"><input type="checkbox" role="switch" id="msgSfxOn" aria-describedby="msgSfxHint"><span class="track"></span></span></label>
+            <p class="card-hint" id="msgSfxHint">On Discord and Telegram, a sigh or a laugh in her reply arrives as an emoji.</p>
+          </div>
         </div>
+
+        <div class="msg-part" id="msgServers" hidden>
+          <div class="msg-head">
+            <h3 id="msgServersTitle">Server channels</h3>
+            <label class="switch"><input type="checkbox" role="switch" id="msgListenOn" aria-label="Listen in server channels"
+              aria-describedby="msgListenHint" aria-controls="msgListenRows"><span class="track"></span></label>
+          </div>
+          <p class="card-hint msg-state" id="msgListenHint"></p>
+          <div class="msg-item" id="msgIntentItem" hidden>
+            <p class="card-hint msg-warn" role="status">Discord has not granted the Message Content Intent, so she hears
+              @mentions only. Switch it on in the Developer Portal (Bot → Privileged Gateway Intents), then press Reconnect.</p>
+            <button type="button" class="btn small" id="msgReconnect">Reconnect</button>
+          </div>
+          <div class="msg-stack" id="msgListenRows" hidden>
+            <div class="field">
+              <label for="msgDiscordNames">Her names</label>
+              <textarea id="msgDiscordNames" rows="2" autocomplete="off" spellcheck="false" placeholder="Amika&#10;Ami"
+                aria-describedby="msgDiscordNamesHint"></textarea>
+              <p class="card-hint" id="msgDiscordNamesHint">One per line. A message with one of these calls her. Her bot's own username always counts.</p>
+            </div>
+            <div class="msg-item">
+              <label class="msg-set"><span class="msg-name">Join in without being asked</span>
+                <span class="switch"><input type="checkbox" role="switch" id="msgChimeOn" aria-describedby="msgChimeHint"
+                  aria-controls="msgChimeRows"><span class="track"></span></span></label>
+              <p class="card-hint" id="msgChimeHint">She may answer a message nobody addressed to her, when a model finds that it fits.</p>
+            </div>
+            <div class="msg-stack" id="msgChimeRows" hidden>
+              <div class="field">
+                <label for="msgChimeBy">Who decides</label>
+                <select id="msgChimeBy" aria-describedby="msgChimeByHint"></select>
+                <p class="card-hint msg-warn" id="msgChimeByHint" hidden></p>
+              </div>
+              <div class="field" id="msgChimeModelField">
+                <label for="msgChimeModel">Runs on</label>
+                <div class="msg-boxrow"><select id="msgChimeModel" aria-describedby="msgChimeModelHint"></select>
+                  <button type="button" class="btn small" id="msgChimeTest">Test</button></div>
+                <p class="card-hint" id="msgChimeModelHint"></p>
+              </div>
+              <div class="field" id="msgChimeUrlField" hidden>
+                <label for="msgChimeUrl">Decision server address</label>
+                <div class="msg-boxrow"><input type="text" id="msgChimeUrl" inputmode="url" autocomplete="off"
+                    spellcheck="false" placeholder="http://127.0.0.1:8610/v1" aria-describedby="msgChimeUrlHint">
+                  <button type="button" class="btn small" id="msgChimeTestUrl">Test</button></div>
+                <p class="card-hint" id="msgChimeUrlHint">A server with a /decide route. The channel's last few messages are sent to it.</p>
+              </div>
+              <div class="msg-item">
+                <div class="msg-set"><label class="msg-name" for="msgEagerness">How readily (0 to 1)</label>
+                  <input type="number" id="msgEagerness" min="0" max="1" step="0.05" aria-describedby="msgEagernessHint"></div>
+                <p class="card-hint" id="msgEagernessHint">0 never joins, 0.5 at even odds, 1 at any chance.</p>
+              </div>
+            </div>
+            <details class="msg-more" id="msgListenMore">
+              <summary>Timing and limits</summary>
+              <div class="msg-more-body">
+                <div class="msg-item">
+                  <div class="msg-set"><label class="msg-name" for="msgWindow">Follow-ups count for (s)</label>
+                    <input type="number" id="msgWindow" min="0" max="3600" step="1" aria-describedby="msgWindowHint"></div>
+                  <p class="card-hint" id="msgWindowHint">After she answers someone, their next messages within this time are for her too.</p>
+                </div>
+                <div class="msg-item">
+                  <div class="msg-set"><label class="msg-name" for="msgContext">Background messages</label>
+                    <input type="number" id="msgContext" min="0" max="50" step="1" aria-describedby="msgContextHint"></div>
+                  <p class="card-hint" id="msgContextHint">Recent messages that were not for her, read when she answers.</p>
+                </div>
+                <div class="msg-item">
+                  <div class="msg-set"><label class="msg-name" for="msgContextAge">Background kept for (s)</label>
+                    <input type="number" id="msgContextAge" min="60" max="86400" step="1"></div>
+                </div>
+                <div class="msg-stack" id="msgChimeMore" hidden>
+                  <div class="msg-item">
+                    <div class="msg-set"><label class="msg-name" for="msgPerHour">Joins an hour, at most</label>
+                      <input type="number" id="msgPerHour" min="0" max="60" step="1"></div>
+                  </div>
+                  <div class="msg-item">
+                    <div class="msg-set"><label class="msg-name" for="msgCooldown">Pause between joins (s)</label>
+                      <input type="number" id="msgCooldown" min="0" max="86400" step="1" aria-describedby="msgCooldownHint"></div>
+                    <p class="card-hint" id="msgCooldownHint">900 is 15 minutes.</p>
+                  </div>
+                  <div class="msg-item">
+                    <div class="msg-set"><label class="msg-name" for="msgAsks">Questions an hour</label>
+                      <input type="number" id="msgAsks" min="0" max="600" step="1" aria-describedby="msgAsksHint"></div>
+                    <p class="card-hint" id="msgAsksHint">Each question is one small call to the model that decides.</p>
+                  </div>
+                  <div class="msg-item">
+                    <div class="msg-set"><label class="msg-name" for="msgChimeWait">Wait for an answer (s)</label>
+                      <input type="number" id="msgChimeWait" min="0.1" max="30" step="0.1" aria-describedby="msgChimeWaitHint"></div>
+                    <p class="card-hint" id="msgChimeWaitHint">With no answer in this time she stays quiet.</p>
+                  </div>
+                  <div class="field">
+                    <label for="msgToward">Readier toward certain people</label>
+                    <textarea id="msgToward" rows="2" autocomplete="off" spellcheck="false" placeholder="@kiri 0.3"
+                      aria-describedby="msgTowardHint"></textarea>
+                    <p class="card-hint" id="msgTowardHint">One per line: a user id or @handle, then a number from -1 to 1, added to how readily she joins when that person writes or is spoken to.</p>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+          <div class="msg-item" id="msgRulesBlock" hidden>
+            <p class="msg-label" id="msgRulesLabel">Channels with their own rules</p>
+            <div class="msg-list" id="msgRules" role="list" aria-labelledby="msgRulesLabel"></div>
+            <select id="msgRulesAdd" aria-label="Add a channel with its own rules"><option value="">Add a channel…</option></select>
+            <p class="card-hint" id="msgRulesOffline" hidden>Her bot is offline, so its channels cannot be listed: choose "Paste a channel id…".</p>
+          </div>
+        </div>
+
+        <div class="msg-part" id="msgPublic" hidden>
+          <div class="msg-head">
+            <h3 id="msgPublicTitle">Channels open to everyone</h3>
+            <label class="switch"><input type="checkbox" role="switch" id="msgPublicOn" aria-label="Channels open to everyone"
+              aria-describedby="msgPublicHint" aria-controls="msgPublicRows"><span class="track"></span></label>
+          </div>
+          <p class="card-hint msg-state" id="msgPublicHint"></p>
+          <div class="msg-stack" id="msgPublicRows" hidden>
+            <div class="msg-item">
+              <p class="msg-label" id="msgOpenLabel">Open channels</p>
+              <div class="msg-list" id="msgOpen" role="list" aria-labelledby="msgOpenLabel"></div>
+              <select id="msgOpenAdd" aria-label="Open a channel to everyone"><option value="">Open a channel…</option></select>
+              <p class="card-hint" id="msgOpenOffline" hidden>Her bot is offline, so its channels cannot be listed: choose "Paste a channel id…".</p>
+            </div>
+            <div class="field">
+              <label for="msgNeverSay">Never say there <span class="mono" id="msgNeverSayCount"></span></label>
+              <textarea id="msgNeverSay" rows="3" autocomplete="off" spellcheck="false" autocapitalize="off"
+                placeholder="Sam Example&#10;Springfield&#10;Example Street" aria-describedby="msgNeverSayHint"></textarea>
+              <p class="card-hint" id="msgNeverSayHint">One per line: your name, handles, city, street, employer. An answer with one of them is not posted. Saved entries are never shown; what you type is added.</p>
+              <button type="button" class="btn small danger" id="msgNeverSayClear" hidden>Clear the saved list</button>
+            </div>
+            <div class="field">
+              <label for="msgCheckBy">Who checks her answers</label>
+              <select id="msgCheckBy" aria-describedby="msgCheckByHint"></select>
+              <p class="card-hint" id="msgCheckByHint">A model reads each answer before it is posted. With no answer from it, nothing is posted.</p>
+            </div>
+            <div class="field" id="msgCheckModelField">
+              <label for="msgCheckModel">Runs on</label>
+              <div class="msg-boxrow"><select id="msgCheckModel" aria-describedby="msgCheckModelHint"></select>
+                <button type="button" class="btn small" id="msgCheckTest">Test</button></div>
+              <p class="card-hint" id="msgCheckModelHint">Her answer and the message it replies to are sent to this model.</p>
+            </div>
+            <div class="field" id="msgCheckUrlField" hidden>
+              <label for="msgCheckUrl">Decision server address</label>
+              <div class="msg-boxrow"><input type="text" id="msgCheckUrl" inputmode="url" autocomplete="off"
+                  spellcheck="false" placeholder="http://127.0.0.1:8610/v1" aria-describedby="msgCheckUrlHint">
+                <button type="button" class="btn small" id="msgCheckTestUrl">Test</button></div>
+              <p class="card-hint" id="msgCheckUrlHint">Her answer and the message it replies to are sent to it.</p>
+            </div>
+            <div class="msg-item" id="msgCautionItem">
+              <div class="msg-set"><label class="msg-name" for="msgCaution">Caution (0 to 1)</label>
+                <input type="number" id="msgCaution" min="0" max="1" step="0.05" aria-describedby="msgCautionHint"></div>
+              <p class="card-hint" id="msgCautionHint">Higher holds back more. At 0.7 an answer is held back from a 3-in-10 chance of a problem.</p>
+            </div>
+            <details class="msg-more" id="msgPublicMore">
+              <summary>Limits and privacy</summary>
+              <div class="msg-more-body">
+                <div class="msg-item">
+                  <div class="msg-set"><label class="msg-name" for="msgBudgetHour">Answers an hour</label>
+                    <input type="number" id="msgBudgetHour" min="1" max="1200" step="1" aria-describedby="msgBudgetHourHint"></div>
+                  <p class="card-hint" id="msgBudgetHourHint">Over all open channels. Your own messages are counted, never refused.</p>
+                </div>
+                <div class="msg-item">
+                  <div class="msg-set"><label class="msg-name" for="msgBudgetDay">Answers a day</label>
+                    <input type="number" id="msgBudgetDay" min="1" max="10000" step="1"></div>
+                </div>
+                <div class="msg-item" id="msgCheckWaitItem">
+                  <div class="msg-set"><label class="msg-name" for="msgCheckWait">Wait for the check (s)</label>
+                    <input type="number" id="msgCheckWait" min="0.1" max="30" step="0.1"></div>
+                </div>
+                <div class="msg-item">
+                  <label class="msg-set"><span class="msg-name">She may say your Discord name</span>
+                    <span class="switch"><input type="checkbox" role="switch" id="msgOwnerName" aria-describedby="msgOwnerNameHint"><span class="track"></span></span></label>
+                  <p class="card-hint" id="msgOwnerNameHint">Off: she never names you there. On: she may use your Discord display name.</p>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
       </div>
-    </div>
-    <div style="display:flex; gap:12px; margin-top:16px; align-items:center; flex-wrap:wrap;">
-      <button class="btn primary" id="msgSave">Save &amp; connect</button>
-      <span class="card-hint" id="msgNote"></span>
-    </div>
+      <div class="msg-save">
+        <p class="card-hint" id="msgNote" role="status" hidden></p>
+        <button type="button" class="btn primary" id="msgSave">Save &amp; connect</button>
+      </div>
+    </fieldset>
   </section>
 
   <!-- danger zone: wipe memory / reset everything -->
   <div class="oa-eyebrow rv" style="--d:11"><span>Danger zone</span><i>危</i></div>
-  <section class="tech-card rv" style="--d:11">
+  <section class="tech-card stack-sm rv" style="--d:11">
     <div class="oa-grid cols-2">
       <div>
         <h3>Wipe her memory</h3>
@@ -388,6 +594,20 @@
           <button class="btn small danger" id="resetBtn">Reset everything</button>
         </div>
       </div>
+      <div>
+        <h3>Forget one person</h3>
+        <p class="card-hint" style="margin:6px 0 10px;">She forgets everything she kept from one Discord account: its
+          turns in her history (her replies too), the notes on them and its memories. It is not undone and keeps no
+          backup. Type <b>FORGET</b> to arm. Only on the PC OpenAmika runs on.</p>
+        <div class="form-row">
+          <div class="field"><label for="forgetAccount">Discord user id</label>
+            <input type="text" id="forgetAccount" inputmode="numeric" maxlength="20" autocomplete="off" spellcheck="false" placeholder="e.g. 123456789012345678"></div>
+          <div class="field"><label for="forgetConfirm">Confirmation</label>
+            <input type="text" id="forgetConfirm" placeholder="FORGET" autocomplete="off" spellcheck="false"></div>
+          <button type="button" class="btn small danger" id="forgetBtn" disabled>Forget</button>
+        </div>
+        <p class="card-hint msg-warn" id="forgetElsewhere" style="margin:8px 0 0;" hidden>Off on this device: open this page on the PC OpenAmika runs on.</p>
+      </div>
     </div>
     <p class="card-hint" id="dangerNote" style="margin:12px 0 0;"></p>
     <button class="btn small danger" id="dangerForce" hidden style="margin-top:10px;"></button>
@@ -401,6 +621,21 @@
     </a>
   </div>
 </main>
+
+<!-- the Text her card's channel editor: one channel's own rules, saved at once with "Save channel" -->
+<dialog class="oa-consent msg-sheet" id="msgSheet" aria-labelledby="msgSheetTitle">
+  <div>
+    <h2 id="msgSheetTitle"></h2>
+    <p class="oa-consent-meta" id="msgSheetMeta"></p>
+  </div>
+  <div class="msg-sheet-body" id="msgSheetBody"></div>
+  <p class="oa-consent-error" id="msgSheetError" role="alert" hidden></p>
+  <div class="oa-consent-actions">
+    <button type="button" class="btn danger" id="msgSheetRemove">Remove</button>
+    <button type="button" class="btn" id="msgSheetCancel">Cancel</button>
+    <button type="button" class="btn primary" id="msgSheetSave">Save channel</button>
+  </div>
+</dialog>
 
 <script src="/ui/common.js"></script>
 <script src="/ui/setup.js"></script>

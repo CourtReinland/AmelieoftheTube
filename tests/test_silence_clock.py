@@ -42,15 +42,17 @@ class SilenceClockTests(unittest.TestCase):
         ns = self.ns
         self.clock = Clock()
         ns["_time"] = self.clock
-        ns.update(_LAST_SID="sid-1", _last_activity_ts=self.clock.now, _idle_fired=False, _CURRENT_CHANNEL="",
+        ns.update(_LAST_SID="sid-1", _last_activity_ts=self.clock.now, _idle_fired=False, _idle_held=False,
                   SILENCE_REMARKS="normal")
         ns["_voice_pending"].clear()
         ns["_ws_active"].clear()
+        ns["CONVERSATION_HISTORY"].clear()
 
-    def turn(self, tid, text_seconds=5):
-        """One of her turns: its text is generated (the turn is active), then the generation ends."""
+    def turn(self, tid, text_seconds=5, channel=""):
+        """One of her turns: its text is generated (the turn is active), then the generation ends. channel: the
+        text messenger the message came from (ws_message keeps it on the turn's _ws_active entry), "" the stage."""
+        self.ns["_ws_active"][tid] = {"channel": channel, "voice": True}
         self.ns["_voice_started"](tid)
-        self.ns["_ws_active"][tid] = {}
         self.clock.advance(text_seconds)
         self.ns["_ws_active"].pop(tid)
         self.ns["_mark_activity"]()
@@ -75,7 +77,7 @@ class SilenceClockTests(unittest.TestCase):
         replacements = {
             "socketio": socket, "AVAILABLE_MODELS": {"fixture": {}},
             "_find_turn": lambda tid: {}, "build_messages": lambda *a, **kw: {},
-            "_with_round_context": lambda parts, context: parts, "_with_capabilities": lambda parts: parts,
+            "_with_round_context": lambda parts, context: parts, "_with_capabilities": lambda parts, **kw: parts,
             "_pick_stream": stream, "update_turn_deep": lambda *a: None,
             "f_mark_complete": completed.append, "discard_turn": discarded.append,
             "_tools_after_turn": lambda *a: None, "_describe_provider_error": lambda e: None,
@@ -149,11 +151,45 @@ class SilenceClockTests(unittest.TestCase):
         self.assertTrue(self.quiet_remark_due())
 
     def test_a_text_channel_turn_counts_from_when_its_text_is_sent(self):
-        self.ns["_CURRENT_CHANNEL"] = "discord"
-        self.turn("msg-1")
+        self.turn("msg-1", channel="discord")
         self.assertEqual(self.ns["_voice_pending"], {})
         self.clock.advance(31)
         self.assertTrue(self.quiet_remark_due())
+
+    def test_a_text_turn_written_meanwhile_does_not_end_her_voice_at_home(self):
+        self.turn("t1")                                 # her voice plays on at home
+        self.turn("msg-1", channel="discord")           # the messengers' turn is per turn, not a global switch
+        self.assertEqual(list(self.ns["_voice_pending"]), ["t1"])
+
+    def test_a_reply_written_in_a_public_place_moves_nothing_of_his_silence(self):
+        lobby = {"platform": "discord", "audience": "public:discord:60",
+                 "speaker": {"id": "3", "name": "Lurker", "owner": False}}
+        self.ns["CONVERSATION_HISTORY"].append({"turn_id": "room-1", "origin": lobby})
+        self.turn("t1")
+        self.ns["_voice_stopped"]("t1")                 # her voice at home stopped: his silence counts from here
+        self.clock.advance(20)
+        self.ns["_mark_activity"]("public:discord:60")  # the end of her turn in the room
+        self.ns["_voice_stopped"]("room-1")             # the messengers delivered it: its speech_done
+        self.clock.advance(11)
+        self.assertTrue(self.quiet_remark_due())        # 31 s after her voice stopped at home
+
+    def test_the_speech_done_of_a_reply_in_a_public_place_does_not_end_her_voice_at_home(self):
+        lobby = {"platform": "discord", "audience": "public:discord:60",
+                 "speaker": {"id": "3", "name": "Lurker", "owner": False}}
+        self.ns["CONVERSATION_HISTORY"].append({"turn_id": "room-1", "origin": lobby})
+        self.turn("t1")
+        self.ns["_voice_stopped"]("room-1")
+        self.assertEqual(list(self.ns["_voice_pending"]), ["t1"])
+
+    def test_her_unanswered_lines_still_count_across_a_turn_in_a_public_place(self):
+        lobby = {"platform": "discord", "audience": "public:discord:60",
+                 "speaker": {"id": "3", "name": "Lurker", "owner": False}}
+        self.ns["CONVERSATION_HISTORY"][:] = [{"turn_id": "o1", "open_cue": "（…）"},
+                                              {"turn_id": "room-1", "origin": lobby},
+                                              {"turn_id": "o2", "open_cue": "（…）"},
+                                              {"turn_id": "room-2", "origin": lobby}]
+        self.clock.advance(31)
+        self.assertFalse(self.quiet_remark_due())       # two lines of hers he has not answered: she waits for him
 
     def test_his_message_ends_what_she_was_saying(self):
         self.turn("t1")
@@ -191,7 +227,15 @@ class VoiceReplyLengthTests(unittest.TestCase):
                                           "user": "Tell me about your day.", "f_user_text": "Tell me about your day."}]
 
     def deep(self, channel="", voice=True):
-        self.ns["_CURRENT_CHANNEL"], self.ns["_CURRENT_VOICE"] = channel, voice
+        # the channel and the voice travel with the turn whose prompt is built (webui._turn_delivery)
+        turn = self.ns["CONVERSATION_HISTORY"][0]
+        turn.pop("channel", None)
+        turn.pop("voice", None)
+        if channel:
+            turn["channel"] = channel
+        if not voice:
+            turn["voice"] = False
+        self.ns["_current_turn_id"] = lambda: "now"
         kwargs = {"reply_lang": "en"} if "reply_lang" in inspect.signature(self.ns["build_messages"]).parameters else {}
         parts = self.ns["build_messages"]("Tell me about your day.", **kwargs)
         lines = [ln for ln in parts["system"].splitlines() if ln.strip()]

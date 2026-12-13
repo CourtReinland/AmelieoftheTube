@@ -27,7 +27,20 @@ reply:  one spoken line (may be empty)
 
 The surface is her reflexes: greetings, one-word reactions, a filler ("我想想……") while the deep tier
 thinks. Its reply is spoken immediately and handed to the deep tier as the *blurt* so she never repeats
-herself. `status` decides whether a half-finished or not-addressed-to-her utterance gets silence.
+herself. `status` decides whether a half-finished or not-addressed-to-her utterance gets silence. A text
+message from Discord whose note says `[对你说的]` (it @mentioned her, replied to her or used her name) is
+hers to answer: the three lines after the `not-for-me` rule in `brain/表层.txt` say so.
+
+**Skip what she just said** (Setup → You & Amika; `repeat_filter` in `config/build_f.json`, on by default).
+The deep tier often opens by saying the blurt again, reworded. With the switch on, an opening sentence of
+her real reply that is as similar to the blurt as `REPEAT_SIMILARITY` (0.75) and adds no word of its own is
+left out ("post-post-op" for "post-op" goes; "at 4, not 3" after "at 3" stays, and a sentence that drops a
+negation is never a copy). A line she starts herself is checked against what she said in her last three
+turns: a copy of one is left out, and a line that says nothing new is not said at all. Off, only the blurt
+said again word for word is cut, as before. Either way a reply written as labelled sections (`Speech:`,
+`Thought:`, `说的话：`) or as one JSON object speaks only its speech (`po_contract.extract_deep`: the sections
+through `section_label`, the JSON through `normalize_deep_raw`).
+`scripts/scan_repeats.py` shows what the rules change in a copy of her history.
 
 ## Deep — `brain/例子.txt` (her real voice)
 
@@ -66,7 +79,11 @@ emits up to three channels:
 This is what makes her feel alive when you go quiet. `idle_reflection` / `auto_open_from_reflection`
 in `config/build_f.json` switch it. The silence is counted from the moment her voice stops (the stage's
 `speech_done`), never from the end of her text, and `silence_remarks` (`normal`: 30 s, `rare`: 90 s, `off`; Setup →
-You & Amika → "When you go quiet") sets how soon she remarks on it.
+You & Amika → "When you go quiet") sets how soon she remarks on it. When such a line only repeats what she just said
+(with "Skip what she just said" on), it is not said, and she stays quiet until you speak again, or someone she
+counts as you writes (a friend in your server's channel, or any DM while she does not know which Discord account is
+yours). A Discord message from someone else, in a channel open to everyone or a guest's DM, does not reset the
+silence.
 
 A reply she speaks aloud is asked for about four sentences unless you ask for a story or for more: one line of the
 deep tier's per-turn instruction (`VOICE_REPLY_NOTE` in `brain/webui.py`), not the persona files. Text (Discord,
@@ -78,6 +95,15 @@ Every protected turn is archived as **evidence** (quotes, not summaries). A writ
 facts with their verbatim quotes; corrections supersede old facts but never erase them. Retrieval is
 hybrid BM25 + local bge-m3 embeddings, rendered into the prompt as natural language ("三个月前的上午，
 {user_name}说：…") with perceived-time phrases — no machine syntax ever reaches her.
+
+A Discord turn says who said it (its `origin`, `brain/f_origin.py`). Someone else's words are kept as that
+person's, under their account id, and recalled with their name in 「」 and the note that they stand only for what
+that person says (「Mika」说：… （这是「Mika」说的，只代表「Mika」自己这么说）): nothing anyone else says becomes a
+fact about you. A turn outside your company (a channel open to everyone, a guest's DM, a companion bot) sees only
+what was said there, and nothing of yours. What is said in a channel open to everyone goes into her memory only when
+that channel's "Remember what is said here" is on (a bot's words there too), and what a bot says in a channel of your
+own server, never; her history keeps both, for the next turns there. Setup → Danger zone → **Forget one person**
+removes one account ([docs/MESSENGERS.md](MESSENGERS.md#forgetting-one-person)).
 
 ## Her situation (the shipped story)
 
@@ -93,7 +119,10 @@ third-person brief for the coach). Two things make it hers rather than generic:
   by the date, so her afternoon does not change mid-conversation; the Setup page shows them as **[1]…[5]**.
   `current_scene` is where she is at home when you talk to her on the stage (voice or typed);
   `text_scene` is where she is when a message arrives from Discord or Telegram — out, phone in hand, you
-  not next to her. The messengers service tags those turns with a `channel`, and the brain swaps the scene.
+  not next to her. The messengers service tags those turns with a `channel`, and the brain swaps the scene. In a
+  turn outside your company (a channel open to everyone, a guest's DM) she has neither: her scene there is
+  `ROOM_SCENE` (你拿着手机，在看这条消息。"You are holding your phone, reading this message."), with no time, no day and
+  no plans of hers, and `{user_name}` and `{city}` read 他 and 这座城市 ("this city").
 - **Identity tokens.** `{user_name}` and `{city}` may appear anywhere in the templates and scenes; they are
   filled from `config/build_f.json` (Setup → *You & Amika*, or the first-run wizard on the Use page).
   The relationship and speaking-style blocks also carry her one running gag (what she says when she sees

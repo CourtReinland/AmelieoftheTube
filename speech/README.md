@@ -48,7 +48,7 @@ carries the `Origin` of a page under another name; without a proxy in front of h
 
 | file | what |
 |---|---|
-| `api.py` | the gateway: pages, `/ws/dialog` (audio in, replies + audio out), STT, TTS client, control proxies to the brain |
+| `api.py` | the gateway: pages, `/ws/dialog` (audio in, replies + audio out), STT, TTS client, control proxies to the brain and the messengers service |
 | `local_guard.py` | who may use it: the `Host` names above, the page's own origin for sockets and POSTs, no read under `/api/` for another site's page, at most 64 MB per request, no page in another site's frame |
 | `avatar_cache.py` | the files people drop in: Live2D models (only the types the Cubism runtime loads, cached) and sound packs; a name the system cannot hold answers 404 there and under `/ui/` |
 | `model.py`, `utils/ctc_alignment.py` | the SenseVoice model code (FunAudioLLM, MIT, see `LICENSE-SenseVoice`) |
@@ -79,11 +79,19 @@ carries the `Origin` of a page under another name; without a proxy in front of h
 - `WS /ws/camera`, `WS /ws/vlm_feed`, `GET /api/vision`: the optional camera. `/ws/vlm_feed` (the frames and her
   spoken lines) opens only for a caller on this PC itself: a loopback caller, no forwarding header, a local `Host`.
   That is the vision service, and her own pages opened on this PC pass it too; never a device over Tailscale.
-- `/api/build_f/*`: proxies to the brain (status, models, persona, tools, memory wipe/reset); changes require the
-  page's own origin. Saving the Tools page's settings, **Test** and **Start** (`tools/config`, `tools/test`,
+- `/api/build_f/*`: proxies to the brain (status, models, persona, tools, memory wipe/reset, the conversation
+  settings: silence remarks, "Skip what she just said", her voice's timeouts); changes require the page's own origin.
+  Saving the Tools page's settings, **Test** and **Start** (`tools/config`, `tools/test`,
   `tools/start`) answer a page on this PC only: 403 `Helpers can be set up and started only on the PC OpenAmika runs on.`
+  So does `POST /api/build_f/forget` (Setup → Danger zone → Forget one person, action `forget-person`, `{"account",
+  "confirmation": "FORGET"}`): 403 `Forgetting a person works only on the PC OpenAmika runs on.`
   A device over Tailscale can do everything else her pages offer, accepting the smart-home safety statement and
   approving a helper's request included, and either of those can start a helper already set up and switched on here.
+- `/api/build_f/messengers` (`GET`: the Text her card's settings and live status; `POST`: its save, at most 65536
+  bytes, forwarded as sent), `GET /api/build_f/messengers/channels` (her Discord bot's servers and channels, without
+  the service's `people`) and `POST /api/build_f/messengers/advisor_test`: proxies to the messengers service
+  (`AMIKA_MESSENGERS_URL`) with `X-Build-F-Action: messengers`. A save and a Test hold the card's own lock (409 while
+  the other runs), not the gate of a wipe or a model switch, and work from a device over Tailscale too.
 - `/api/avatar/*`, `/api/stage*`: Live2D models from `avatar/models/` and the stage backdrop. The backdrop is
   `avatar/stage/background.<png|jpg|webp|gif|avif>`, the types the upload takes, served as that type with the two
   headers below; any other `background.*` there is never served. `/avatar_models/<id>/…`

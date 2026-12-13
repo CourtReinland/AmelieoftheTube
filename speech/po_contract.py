@@ -16,7 +16,9 @@ Pure Python, no third-party imports. Keep it importable from both folders.
 """
 from __future__ import annotations
 
+import difflib
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -249,6 +251,65 @@ def _norm_for_match(s: str) -> str:
                    if not unicodedata.category(ch).startswith(("P", "S", "Z")))
 
 
+# The deep instruction asks for her speech "and your thoughts and actions"; a model sometimes lays that out as quoted
+# sections headed by their own label: [register_emotion]"thought" "..." [register_emotion]"speech" "..." (Gemma 4,
+# 2026-11-10, 6 of 95 turns). A segment written as nothing but such a label is not speech, and the thought or action
+# section after it goes to her thought. Written as: the label's words alone, perhaps wrapped in brackets, dashes or
+# markdown ("thought", "Inner thought", "(thought)", "— Thought —", "# Thought", "<speech>", "（动作）"), at most a
+# colon after them ("动作：", "Speech:"). A line with sentence punctuation ("Thinking.", "Thoughts?", "Action!") is
+# something she says. A label with a colon counts alone, and so does a bare speech label ("speech", "台词"), which moves
+# nothing; any other bare word counts only when the reply has a second label (the labelled layout), so a one-word line
+# ("Action") is still said (2026-12 reviews).
+_SECTION_LABEL_WORDS = {
+    "speech": ("speech", "say", "says", "dialogue", "spoken", "reply", "说的话", "说话", "台词", "对白", "回复"),
+    "thought": ("thought", "thoughts", "think", "thinking", "inner thought", "inner speech", "inner monologue",
+                "心想", "我心想", "想法", "内心", "心理", "内心独白", "思考"),
+    "action": ("action", "actions", "stage direction", "stage directions", "narration", "动作", "旁白", "神态", "表情"),
+}
+SECTION_LABELS = {_norm_for_match(w): kind for kind, words in _SECTION_LABEL_WORDS.items() for w in words}
+_LONE_LABELS = frozenset(_norm_for_match(w) for w in ("speech", "dialogue", "spoken", "说的话", "台词", "对白"))
+_LABEL_COLONS = (":", "：")
+# what may wrap a label's words: brackets, markdown, dashes, quote marks; never sentence punctuation or "~"
+_LABEL_WRAP = " \t()（）<>＜＞《》〈〉[]［］*＊_＿#＃-—–=|｜·•'‘’\"“”「」『』"
+
+
+def _only_words(text: str) -> bool:
+    return all(ch.isalpha() or ch.isspace() or unicodedata.category(ch).startswith("M") for ch in text)
+
+
+def section_label(text: str) -> Optional[Tuple[str, bool]]:
+    """(kind, alone) when `text` is written as a section label, kind "speech" / "thought" / "action"; else None.
+    alone: it counts as a label by itself (a colon after it, or a bare speech label); otherwise it is one only when
+    the reply has a second label (extract_deep)."""
+    t = (text or "").strip(_LABEL_WRAP)
+    colon = t.endswith(_LABEL_COLONS)
+    if colon:
+        t = t[:-1].strip(_LABEL_WRAP)
+    if not t or not _only_words(t):
+        return None
+    norm = _norm_for_match(t)
+    kind = SECTION_LABELS.get(norm)
+    return (kind, colon or norm in _LONE_LABELS) if kind else None
+
+
+def could_be_section_label(text: str) -> bool:
+    """While a segment streams in: True as long as what has arrived could still turn out to be a section label."""
+    t = (text or "").lstrip(_LABEL_WRAP)
+    i = 0
+    while i < len(t) and (t[i].isalpha() or t[i].isspace() or unicodedata.category(t[i]).startswith("M")):
+        i += 1
+    words, tail = t[:i], t[i:]
+    if not tail:
+        n = _norm_for_match(words)
+        return any(label.startswith(n) for label in SECTION_LABELS)
+    if _norm_for_match(words) not in SECTION_LABELS:
+        return False
+    tail = tail.lstrip(_LABEL_WRAP)          # the words are complete: only wrapping, one colon, wrapping may follow
+    if tail[:1] in _LABEL_COLONS:
+        tail = tail[1:].lstrip(_LABEL_WRAP)
+    return not tail
+
+
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]")
 _LEAD_PUNCT = " \t,，.。…、;；:：!！?？-—–"
 # Blurt strip (owner request 2026-10-05): the deep often repeats only the first sentence or the first
@@ -264,18 +325,24 @@ BLURT_MIN_SHARE = 0.7
 _CLAUSE_PUNCT_RE = re.compile(r"[.!?。！？…]")   # sentence-final only: "Okay, so—" is a shared opener, not a repeated clause
 
 
-def _match_units(s: str) -> list:
+def _match_units(s: str, reply: bool = False) -> list:
     """Letters/digits/CJK of `s` in order as (lower char, raw index, boundary after it). Punctuation, symbols
     and spaces are skipped; a boundary is the end, a following space/punctuation, or a CJK character on
-    either side (every CJK character is a word of its own)."""
+    either side (every CJK character is a word of its own). For her reply under the repeat filter (`reply`)
+    only the end, a space or punctuation is one, and an apostrophe inside a word is none, so an echo is never
+    cut out of a word ("对。" from "对不起", "You can." from "You can't")."""
     units = []
     n = len(s or "")
     for i, ch in enumerate(s or ""):
         if ch.isspace() or unicodedata.category(ch).startswith(("P", "S", "Z", "C")):
             continue
         nxt = s[i + 1] if i + 1 < n else ""
-        boundary = (not nxt or nxt.isspace() or unicodedata.category(nxt).startswith(("P", "S", "Z", "C"))
-                    or bool(_CJK_RE.match(ch)) or bool(_CJK_RE.match(nxt)))
+        if reply:
+            boundary = (not nxt or nxt.isspace() or unicodedata.category(nxt).startswith(("P", "S", "Z", "C"))) \
+                and not (nxt in "'’" and i + 2 < n and s[i + 2].isalpha())
+        else:
+            boundary = (not nxt or nxt.isspace() or unicodedata.category(nxt).startswith(("P", "S", "Z", "C"))
+                        or bool(_CJK_RE.match(ch)) or bool(_CJK_RE.match(nxt)))
         folded = unicodedata.normalize("NFKC", ch)      # full-width letters/digits (ＯＫ) compare as plain ones
         units.append(((folded if len(folded) == 1 else ch).lower(), i, boundary))
     return units
@@ -339,8 +406,15 @@ def _is_lead_in(letters: str) -> bool:
 
 
 def strip_echo_tail(rest: str) -> str:
-    """What follows a stripped echo: its closing quote/bracket and punctuation go with it."""
-    return (rest or "").lstrip(_ECHO_TAIL)
+    """What follows a stripped echo: its closing quote/bracket and punctuation go with it. A quote that opens the
+    next phrase stays (" 'Sam' and 'sample'?" keeps its first quote mark)."""
+    s = rest or ""
+    i = 0
+    while i < len(s) and s[i] in _ECHO_TAIL:
+        if s[i] in "'\"‘“「『" and i + 1 < len(s) and s[i + 1].isalnum() and (i == 0 or s[i - 1].isspace()):
+            break
+        i += 1
+    return s[i:]
 
 
 def _run_counts(blurt: str, bu: list, start: int, run: int) -> bool:
@@ -428,16 +502,426 @@ def match_blurt_prefix(text: str, blurt: Optional[str]) -> tuple:
     return _blurt_alignment(text, blurt)[:5]
 
 
-def dedupe_blurt(text: str, blurt: Optional[str]) -> str:
-    """The deep often repeats the surface's blurted opener (the whole line, its first sentence, its first
-    words, a later clause of it, or any of those behind a short lead-in); drop that. A first segment that is
-    nothing but such a repeat becomes empty."""
+def dedupe_echo_only(text: str, blurt: Optional[str]) -> str:
+    """The blurt's echo at the start of `text` dropped by the rules above, and nothing else: what the filter was
+    before 2026-11-10, and what it is with the repeat filter off (then for the first segment of the deep only)."""
     state, cut, matched, full, threshold, start = _blurt_alignment(text, blurt)
     if state == "strip":
-        return strip_echo_tail(text[cut:])
+        return (text[cut:] or "").lstrip(_ECHO_TAIL)
     if state == "pending" and matched >= threshold and _run_counts(blurt or "", _match_units(blurt or ""), start, matched):
         return ""
     return text
+
+
+def dedupe_blurt(text: str, blurt: Optional[str], repeat_filter: Optional[bool] = None) -> str:
+    """The deep often repeats the surface's blurted opener (the whole line, its first sentence, its first
+    words, a later clause of it, or any of those behind a short lead-in); drop that. A segment that is
+    nothing but such a repeat becomes empty. With the repeat filter on (repeat_filter_on(), unless
+    `repeat_filter` says otherwise) opening sentences that reword the blurt go too, and sound tags that open the
+    segment stay (cut_echo)."""
+    if not (repeat_filter_on() if repeat_filter is None else repeat_filter):
+        return dedupe_echo_only(text, blurt)
+    return "".join(cut_echo(text or "", blurt))
+
+
+# ------------------------------------------------------------ repeat filter
+# config/build_f.json "repeat_filter" (Setup → You & Amika → "Skip what she just said"; on unless it is false). On:
+# the rules below, for her quick line and for the lines she starts herself (webui._unrepeated). Off: only her quick
+# line's echo is cut, from the first segment of her reply (dedupe_echo_only), as before 2026-11-10.
+BUILD_F_FILE = Path(__file__).resolve().parent.parent / "config" / "build_f.json"
+_repeat_filter_read: tuple = (None, True)
+
+
+def repeat_filter_on() -> bool:
+    """Whether the repeat filter is on. The file is read again only when it changes, so a change applies from her
+    next reply; a missing or unreadable file, or one without the key, leaves it on."""
+    global _repeat_filter_read
+    try:
+        st = os.stat(BUILD_F_FILE)
+    except OSError:
+        return True
+    key = (str(BUILD_F_FILE), st.st_mtime_ns, st.st_size)
+    seen, on = _repeat_filter_read
+    if seen != key:
+        try:
+            document = json.loads(read_text_bom(BUILD_F_FILE))
+        except (OSError, ValueError):
+            document = None
+        on = not (isinstance(document, dict) and document.get("repeat_filter") is False)
+        _repeat_filter_read = (key, on)
+    return on
+
+
+# One rule for "she is saying again what she just said" (2026-11-10, narrowed after the 2026-12 review). How much of
+# the start of a segment of her reply repeats her quick line (echo_cut):
+#   * its echo, by the rules above, where her reply has a space, punctuation or its end after it;
+#   * opening sentences that reword it: as similar as REPEAT_SIMILARITY, and holding no word the quick line lacks.
+#     "a post-post-op version of you" for "a post-op version of you" goes; "That's not right." after "That's right.",
+#     "at 4, not 3" after "at 3" and "Berlin" for "Paris" stay: a copy may drop or reorder words, never add one,
+#     and never drop a negation ("I do know." after "I don't know.", "我知道" after "我不知道" stay).
+# The first segment, and the first after her thought, lose either ("full"). Any other segment loses only whole
+# sentences ("whole"), so "Wait, what did she say after that?" stays whole after the quick line "Wait, what?". A
+# segment that was all echo of the start of the quick line hands what it did not reach to the next (echo_remainder).
+# scripts/scan_repeats.py lists every turn of her history the threshold changes.
+REPEAT_SIMILARITY = 0.75
+_SENTENCE_END_RE = re.compile(r"[.!?。！？…]+")
+_SENTENCE_DONE_RE = re.compile(r"[.!?。！？…][^\w]*$")       # what was cut ends a sentence
+_WORD_RE = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]|[^\W_]+")
+_NEGATIONS = frozenset(("not", "no", "never", "nothing", "nobody", "none", "nor", "neither", "cannot", "without",
+                        "不", "没", "沒", "别", "別", "非", "无", "無", "未", "莫", "勿"))
+
+
+def similarity(a: str, b: str) -> float:
+    """difflib's ratio over the letters and digits of both texts (case, punctuation and spaces ignored)."""
+    a, b = _norm_for_match(a), _norm_for_match(b)
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a and b else 0.0
+
+
+def _words(text: str, final: bool = True) -> set:
+    """The words of `text` as a copy is checked: CJK characters one by one, case and width folded, n't as not.
+    While a stream is open (final=False) the word it ends in may go on, so it is left out."""
+    t = unicodedata.normalize("NFKC", text or "").lower().replace("’", "'")
+    if not final:
+        i = len(t)
+        while i and (t[i - 1] == "'" or (t[i - 1].isalnum() and not _CJK_RE.match(t[i - 1]))):
+            i -= 1
+        t = t[:i]
+    return set(_WORD_RE.findall(t.replace("n't", " not")))
+
+
+def _could_be_lead_in(letters: str) -> bool:
+    """`letters` are interjections so far, the last perhaps not finished ("haha", "oka"): an echo may still follow."""
+    n = len(letters)
+    ok = [True] + [False] * n
+    for i in range(1, n + 1):
+        ok[i] = any(ok[j] and letters[j:i] in BLURT_LEAD_WORDS for j in range(max(0, i - 8), i))
+    return any(ok[j] and any(w.startswith(letters[j:]) for w in BLURT_LEAD_WORDS) for j in range(max(0, n - 8), n + 1))
+
+
+def _echo_alignment(text: str, blurt: Optional[str], closed: bool = False) -> tuple:
+    """_blurt_alignment for her reply under the repeat filter, and what a stream needs: (best, pending, open). best
+    = (cut, matched, whole, blurt start) of the longest counting repeat, pending = (matched, blurt start) of one the
+    text ran out inside, open = more text could still change them (an alignment ran to the end of the text, or the
+    text so far may still grow into a lead-in that an echo begins after). closed: best only among alignments that
+    stopped before the end of the text, which no text it grows into changes."""
+    bu = _match_units(blurt or "")
+    tu = _match_units(text or "", reply=True)
+    if not bu:
+        return None, None, False
+    if not tu:
+        return None, None, True
+    blurt_starts = [0] + [k + 1 for k in range(len(bu) - 1) if bu[k][2]]
+    text_starts = [0]
+    lead = len(tu) <= BLURT_MAX_LEAD
+    for k in range(min(len(tu) - 1, BLURT_MAX_LEAD)):
+        if tu[k][2]:
+            if not _is_lead_in("".join(u[0] for u in tu[:k + 1])):
+                lead = False
+                break
+            text_starts.append(k + 1)
+    is_open = lead and _could_be_lead_in("".join(u[0] for u in tu))
+    threshold = blurt_threshold(blurt)
+    best = pending = None
+    for ts in text_starts:
+        for bs in blurt_starts:
+            i, last_boundary, cut = _align(tu, bu, ts, bs)
+            if i == 0:
+                continue
+            if ts + i == len(tu):
+                is_open = True
+            whole = bs == 0 and i == len(bu) and last_boundary == i
+            counts = whole or (last_boundary >= threshold and _run_counts(blurt or "", bu, bs, last_boundary))
+            if counts and not (closed and ts + i == len(tu)):
+                if best is None or cut > best[0]:
+                    best = (cut, last_boundary, whole, bs)
+            elif not counts and ts + i == len(tu) and bs + i < len(bu):
+                if pending is None or last_boundary > pending[0]:
+                    pending = (last_boundary, bs)
+    return best, pending, is_open
+
+
+def _pending_counts(blurt: Optional[str], pending: Optional[tuple]) -> bool:
+    return (pending is not None and pending[0] >= blurt_threshold(blurt)
+            and _run_counts(blurt or "", _match_units(blurt or ""), pending[1], pending[0]))
+
+
+def _exact_cut(text: str, blurt: Optional[str], final: bool) -> Optional[int]:
+    best, pending, is_open = _echo_alignment(text, blurt)
+    if not final and is_open:
+        return None
+    if best is not None:
+        rest = strip_echo_tail(text[best[0]:])
+        if not final and not rest:
+            return None                       # the echo's closing punctuation may go on
+        return len(text) - len(rest)
+    if final and _pending_counts(blurt, pending):
+        return len(text)                      # the segment ended inside a counting echo: all of it is one
+    return 0
+
+
+def _near_cut(text: str, said: Optional[str], final: bool) -> Optional[int]:
+    """Where the opening sentences of `text` that reword `said` end (0: there are none); None while a stream could
+    still become one."""
+    n_said = len(_norm_for_match(said))
+    if not n_said:
+        return 0
+    # an opening longer than this cannot reach the threshold (ratio <= 2n / (m + n)), so a stream is decided
+    longest = n_said * (2 / REPEAT_SIMILARITY - 1)
+    allowed = _words(said)
+    ends = [m.end() for m in _SENTENCE_END_RE.finditer(text)] + ([len(text)] if final else [])
+    best, cut = REPEAT_SIMILARITY, 0
+    for end in ends:
+        head = text[:end]
+        words = _words(head)
+        if len(_norm_for_match(head)) > longest or not words <= allowed:
+            break
+        if words & _NEGATIONS != allowed & _NEGATIONS:
+            continue                          # "I do know." is no copy of "I don't know."
+        score = similarity(head, said)
+        if score >= best:
+            best, cut = score, end
+    if not final and len(_norm_for_match(text)) <= longest and _words(text, final=False) <= allowed:
+        return None
+    return cut
+
+
+def near_copy_cut(text: str, said: Optional[str], final: bool = True) -> tuple:
+    """("strip", cut) when the opening sentences text[:cut] are a reworded copy of `said`, ("no", 0) when they
+    are not, ("pending", 0) while a stream (final=False) could still become one."""
+    cut = _near_cut(text or "", said, final)
+    return ("pending", 0) if cut is None else (("strip", cut) if cut else ("no", 0))
+
+
+def echo_cut(text: str, blurt: Optional[str], mode: str = "full", final: bool = True) -> Optional[int]:
+    """How many characters at the start of `text`, a segment of her reply, repeat `blurt` and go with what they drag
+    along: the echo, or opening sentences that reword it (see above). mode "whole" keeps only a cut that ends a
+    sentence, or all of the segment. While a stream is open (final=False): None as long as more text could change the
+    answer; a number once it cannot, and then it is the answer for any text this one grows into."""
+    text = text or ""
+    if not (blurt or "").strip():
+        return 0
+    exact, near = _exact_cut(text, blurt, final), _near_cut(text, blurt, final)
+    if exact is None or near is None:
+        return None
+    cuts = [exact]
+    if near:
+        rest = strip_echo_tail(text[near:])
+        if not final and not rest:
+            return None
+        cuts.append(len(text) - len(rest))
+    if mode == "whole":
+        cuts = [c for c in cuts if c == len(text) or _SENTENCE_DONE_RE.search(text[:c])]
+    return max(cuts, default=0)
+
+
+# Sound tags that open a segment or the quick line ("【Laugh】Haha, okay okay. You win this one.") are not part of what
+# is compared: the echo after them is cut, and they stay with what is left ("【Laugh】You win this one."). A tag inside
+# the text is compared as before.
+_LEAD_TAGS_RE = re.compile(r"(?:\s*【\s*[^】\n]{1,24}\s*】)+")
+
+
+def _lead_tags(text: str) -> int:
+    """Where the sound tags that open `text` end (0: it opens with none)."""
+    m = _LEAD_TAGS_RE.match(text or "")
+    return m.end() if m else 0
+
+
+def _tag_may_open(text: str) -> bool:
+    """`text` (after the tags that open it) may still be a sound tag that has not closed yet ("【Ligh")."""
+    t = (text or "").lstrip()
+    return t.startswith("【") and "】" not in t and "\n" not in t and len(t[1:].strip()) <= 24
+
+
+def cut_echo(text: str, blurt: Optional[str], mode: str = "full", final: bool = True) -> Optional[Tuple[str, str]]:
+    """echo_cut for a segment of her reply: (the sound tags that open it, what is left of the rest of it). None while
+    a stream is open and that is not decided (also while a tag that may open it has not closed)."""
+    text, blurt = text or "", blurt or ""
+    k, b = _lead_tags(text), _lead_tags(blurt)
+    tags, body = text[:k], text[k:]
+    if not final and _tag_may_open(body):
+        return None
+    cut = echo_cut(body, blurt[b:], mode, final)
+    if cut is None:
+        return None
+    if not cut:
+        return "", text
+    if b and _norm_for_match(tags) == _norm_for_match(blurt[:b]):
+        tags = ""                             # the quick line opened with the same tags: they are part of the echo
+    return tags, body[cut:]
+
+
+def dedupe_whole_sentences(text: str, blurt: Optional[str]) -> str:
+    """A later segment of the deep without its opening sentences that copy the blurt (cut_echo "whole")."""
+    return "".join(cut_echo(text or "", blurt, "whole"))
+
+
+def echo_remainder(text: str, blurt: Optional[str]) -> Optional[str]:
+    """`text`, a whole segment, was nothing but echo of the start of `blurt` (cut_echo "full", sound tags that open it
+    aside): the part of the blurt it did not reach, against which the next segment is checked; "" when it reached the
+    end (or reworded all of the blurt). None when `text` was not all echo."""
+    text = (text or "")[_lead_tags(text):]
+    blurt = (blurt or "")[_lead_tags(blurt):]
+    if not text or echo_cut(text, blurt) != len(text):
+        return None
+    bu = _match_units(blurt or "")
+    best, pending, _ = _echo_alignment(text, blurt)
+    end = None
+    if best is not None and not strip_echo_tail(text[best[0]:]):
+        end = best[3] + best[1]
+    elif best is None and _pending_counts(blurt, pending):
+        end = pending[1] + pending[0]
+    if end is None or end >= len(bu):
+        return ""
+    rest = (blurt or "")[bu[end - 1][1] + 1:].lstrip(_ECHO_TAIL)
+    return rest if _match_units(rest) else ""
+
+
+# A turn she starts herself, against what she said in her last turns (webui._unrepeated): not posted when it says
+# nothing new beside one of them, otherwise posted without its opening sentences that copy one. A restated line with
+# a short answer after it is 0.75 to 0.85 the same as the line by its letters; what makes it new is that part of it
+# is in no common stretch at all (more than REPEAT_NEW_SHARE of its letters).
+REPEAT_NEW_SHARE = 0.15
+
+
+def whole_repeat(speech: str, line: str) -> bool:
+    """`speech` says nothing new beside `line`: as similar as REPEAT_SIMILARITY, and at most REPEAT_NEW_SHARE of its
+    letters outside the stretches the two have in common."""
+    if similarity(speech, line) < REPEAT_SIMILARITY:
+        return False
+    a = _norm_for_match(speech)
+    common = sum(m.size for m in difflib.SequenceMatcher(None, a, _norm_for_match(line), autojunk=False)
+                 .get_matching_blocks())
+    return len(a) - common <= REPEAT_NEW_SHARE * len(a)
+
+
+def unrepeated(raw: str, said: List[str]) -> tuple:
+    """A turn she starts herself, against what she said in her last few turns (newest first): (the line it
+    repeats or None, what is left to say). Nothing is left when it says nothing new beside one of them
+    (whole_repeat). Otherwise its opening sentences that copy one go, as her quick line's echo goes, also when the
+    copy runs over several segments; the line is said again as her quick line would be (extract_deep with it as the
+    blurt), so her history keeps what was posted. Only whole sentences: her catchphrase opening a reply, or "Good
+    night to you too." after "Good night.", stays."""
+    speech = extract_deep(raw, repeat_filter=True)["speech"]
+    for line in said:
+        if whole_repeat(speech, line):
+            return line, ""
+    best = (None, speech)
+    for line in said:
+        cuts: list = []
+        rest = extract_deep_contract(normalize_deep_raw(raw), line, True, cuts)["speech"]
+        if rest == speech or any(kept and kept != text and not _SENTENCE_DONE_RE.search(text[:len(text) - len(kept)])
+                                 for text, kept in cuts):
+            continue                          # nothing cut, or a cut inside a sentence
+        if len(rest) < len(best[1]):
+            best = (line, rest)
+    return best
+
+
+OPENING_CHECK_CHARS = 600       # an opening still undecided this long is held to its end (bounds the check's work)
+# A whole repeat (whole_repeat) follows the line it repeats from its opening on, after at most a name or an
+# interjection ("Sam, did you eat dinner yet?", "Psst. …"). Whether a line that streams still can be one is judged on
+# its first OPENING_WINDOW letters once they are there (CJK: characters): more than OPENING_LEAD letters plus
+# REPEAT_NEW_SHARE of the window outside difflib's common stretches with each of her last lines, and it can stream.
+OPENING_WINDOW = {"latin": 40, "cjk": 20}
+OPENING_LEAD = {"latin": 8, "cjk": 4}
+_UNSETTLED = (("【", "】", 32), ("[", "]", 32), ("(", ")", 32), ("（", "）", 32), ("*", None, 122), ("＊", None, 122))
+
+
+def _lcs_unmatched(a: str, b: str) -> int:
+    """Letters of `a` outside a longest common subsequence with `b` (bit-parallel, Hyyrö 2004). No matching of the
+    two, difflib's included, leaves fewer of a's letters unmatched, and the number never falls as `a` grows."""
+    if not b:
+        return len(a)
+    masks: Dict[str, int] = {}
+    for j, ch in enumerate(b):
+        masks[ch] = masks.get(ch, 0) | (1 << j)
+    full = (1 << len(b)) - 1
+    row = full
+    for ch in a:
+        u = row & masks.get(ch, 0)
+        row = ((row + u) | (row - u)) & full
+    return len(a) - (len(b) - bin(row).count("1"))
+
+
+def _could_be_whole_repeat(letters: str, line: str) -> bool:
+    """While a turn she starts herself streams, `letters` its speech so far (_norm_for_match): whether it can still
+    turn out to be a whole repeat of `line`. Once it cannot, it never can again, whatever follows."""
+    b = _norm_for_match(line)
+    if not b:
+        return False
+    # whole_repeat: at most REPEAT_NEW_SHARE of its letters unmatched, and no more of them matched than the line has,
+    # so it is at most len(b) / (1 - share) letters long, with at most share times that unmatched
+    longest = len(b) / (1 - REPEAT_NEW_SHARE)
+    if len(letters) > longest or _lcs_unmatched(letters, b) > REPEAT_NEW_SHARE * longest:
+        return False
+    small = OPENING_WINDOW["cjk"]
+    if len(letters) < small:
+        return True
+    script = "cjk" if sum(1 for ch in letters[:small] if _CJK_RE.match(ch)) * 2 > small else "latin"
+    window = OPENING_WINDOW[script]
+    if len(letters) < window:
+        return True
+    head = letters[:window]
+    common = sum(m.size for m in difflib.SequenceMatcher(None, head, b, autojunk=False).get_matching_blocks())
+    return window - common <= OPENING_LEAD[script] + REPEAT_NEW_SHARE * window
+
+
+def _settled(speech: str) -> str:
+    """The speech of a stream so far without a last piece that may still read otherwise once it closes: a sound tag
+    or a [tag] not closed yet ("【Light_"), a bracket that may be a language label ("(Engl"), a *span* that may be a
+    narrated action."""
+    cut = len(speech)
+    for opener, closer, reach in _UNSETTLED:
+        k = speech.rfind(opener)
+        if k != -1 and len(speech) - k <= reach and (closer is None or closer not in speech[k:]):
+            cut = min(cut, k)
+    return speech[:cut]
+
+
+def _opening_check(raw: str, said: List[str], final: bool) -> Optional[bool]:
+    """opening_repeats on `raw`; final: nothing more of its speech comes."""
+    deep = extract_deep(raw, repeat_filter=True)
+    if not final and deep["segments"] and section_label(deep["segments"][0]["text"]):
+        return None                           # a second label may still make it one, and the reading changes
+    speech = deep["speech"] if final else _settled(deep["speech"])
+    head = speech[:OPENING_CHECK_CHARS]
+    letters = _norm_for_match(head)
+    if not letters:
+        return None
+    undecided = False
+    for line in said:
+        if final and whole_repeat(speech, line):
+            return True
+        best, pending, is_open = _echo_alignment(head, line, closed=not final)
+        near = _near_cut(head, line, final=final)
+        if best is not None or near or (final and _pending_counts(line, pending)):
+            return True
+        if not final and (is_open or near is None or _could_be_whole_repeat(letters, line)):
+            undecided = True
+    if not undecided:
+        return False
+    return True if len(speech) > OPENING_CHECK_CHARS else None
+
+
+def opening_repeats(raw: str, said: List[str]) -> Optional[bool]:
+    """While a turn she starts herself streams: True once its opening repeats one of `said` (an echo that counts, or
+    reworded opening sentences, as echo_cut finds them: it is held to its end for unrepeated), False once it cannot
+    and it can no longer turn out to be a whole repeat of one of them either (it may stream from here, and is posted
+    as it is), None while that is not decided (also while it could still be a JSON reply or opens with a bare label
+    word). Once her thought begins (我心想：), what she said before it is all there and is judged as it is. True may
+    come before the cut is known, and comes once OPENING_CHECK_CHARS of speech are still undecided. Each answer, once
+    given, is the answer for any text this one grows into, so where the chunks break does not change it."""
+    if could_be_json_reply(raw):
+        return None
+    think = THINK_RE.search(raw)
+    if think:
+        before = raw[:think.start()]
+        answer = _opening_check(before, said, final=False)
+        if answer is None:
+            answer = _opening_check(before, said, final=True)
+        if answer is not None:
+            return answer                     # (None: she said nothing before her thought; judged on what follows)
+    return _opening_check(raw, said, final=False)
 
 
 def _line_prefix_is_clear(masked: str, line_start: int, i: int) -> bool:
@@ -449,9 +933,84 @@ def _line_prefix_is_clear(masked: str, line_start: int, i: int) -> bool:
     return bool(_PUNCT_ONLY_RE.match(prefix))
 
 
-def extract_deep(raw: str, blurt: Optional[str] = None) -> dict:
+# A deep reply may come back as one JSON object of sections ({"thought": "...", "action": "...", "speech":
+# "[tag]\"...\""}, Gemma 4, 2026-11-10). Read that way, its JSON skeleton became her thought, and her history then
+# showed her a JSON thought to copy. It is rewritten into the contract shape before anything reads it.
+_JSON_SECTION_KEYS = {_norm_for_match(k): kind for kind, keys in (
+    ("speech", ("speech", "dialogue", "say", "reply", "说的话", "台词", "对白")),
+    ("thought", ("thought", "thoughts", "inner_thought", "inner speech", "心想", "想法", "内心")),
+    ("action", ("action", "actions", "stage_direction", "动作", "神态")),
+) for k in keys}
+_FENCE_RE = re.compile(r"^```[A-Za-z]*\s*|\s*```$")
+_FENCE_HEAD_RE = re.compile(r"```[A-Za-z]*")
+_SPOKEN_TAG_RE = re.compile(r"\[[^\]\n]+\]\s*[\"“]")
+
+
+def could_be_json_reply(raw: str) -> bool:
+    """While a reply streams: True as long as what has arrived could still be a JSON object that normalize_deep_raw
+    rewrites (`{` and a first key, after an optional ``` fence line), so the voice waits for all of it. False as soon
+    as it cannot: a reply that only opens with a fence, or with "{laughs}", is spoken as it arrives."""
+    s = (raw or "").lstrip()
+    if "```".startswith(s):
+        return True
+    if s.startswith("```"):
+        s = s[_FENCE_HEAD_RE.match(s).end():].lstrip()
+        if not s:
+            return True                       # the fence's language name or its line may go on
+    if not s.startswith("{"):
+        return False
+    s = s[1:].lstrip()
+    if not s or s[0] == "}":
+        return True
+    if s[0] != '"':
+        return False
+    i = 1
+    while i < len(s) and s[i] != '"':
+        i += 2 if s[i] == "\\" else 1
+    if i >= len(s):
+        return True                           # the first key is still being written
+    s = s[i + 1:].lstrip()
+    return not s or s[0] == ":"
+
+
+def normalize_deep_raw(raw: str) -> str:
+    """A JSON-object reply of speech / thought / action sections as `[tag]"speech"` + 我心想：thought; anything else
+    unchanged."""
+    body = _FENCE_RE.sub("", (raw or "").strip())
+    if not body.startswith("{"):
+        return raw
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):        # not JSON, or nested deeper than the parser goes
+        return raw
+    if not isinstance(data, dict):
+        return raw
+    parts = {"speech": [], "thought": [], "action": []}
+    for key, value in data.items():
+        kind = _JSON_SECTION_KEYS.get(_norm_for_match(str(key)))
+        if kind and isinstance(value, str) and value.strip():
+            parts[kind].append(value.strip())
+    if not any(parts.values()):
+        return raw
+    speech = "\n".join(parts["speech"])
+    if speech and not _SPOKEN_TAG_RE.search(speech):
+        speech = f'[{DEFAULT_EMOTION}]"{speech}"'
+    thought = "".join(parts["thought"] + parts["action"])
+    return speech + (("\n\n" if speech else "") + "我心想：" + thought if thought else "")
+
+
+def extract_deep(raw: str, blurt: Optional[str] = None, repeat_filter: Optional[bool] = None) -> dict:
+    """extract_deep_contract over the reply in contract shape (normalize_deep_raw)."""
+    return extract_deep_contract(normalize_deep_raw(raw), blurt, repeat_filter)
+
+
+def extract_deep_contract(raw: str, blurt: Optional[str] = None, repeat_filter: Optional[bool] = None,
+                          cuts: Optional[list] = None) -> dict:
     """Non-streaming extraction (brain side). Returns
     {segments: [{text, tone}], speech, thought, needs_help, wants_continue}.
+    `blurt`: what she already said of this turn (her quick line), cut where the deep repeats it; `repeat_filter`:
+    which rules (None: repeat_filter_on()); `cuts`: a list that receives (segment, what is left of it) for each
+    segment she says, sound tags that open a cut segment aside (unrepeated).
 
     Rules (mirrored by the speech layer's streaming extractor):
       1. `[tag]"..."` anywhere is speech; tag resolved through resolve_emotion.
@@ -523,16 +1082,51 @@ def extract_deep(raw: str, blurt: Optional[str] = None) -> dict:
     masked = "".join(mask)
     found.sort(key=lambda x: x["start"])
     segments = []
-    for k, f in enumerate(found):
+    moved = []          # thought / action sections the model quoted under their own label
+    section = None
+    labels = [section_label(f["text"]) for f in found]
+    layout = sum(1 for label in labels if label) > 1      # a second label: the reply is laid out in sections
+    # (label[1]: a label that counts by itself, with a colon or a bare speech label)
+    # the repeat filter (echo_cut): the first segment, and the first after her thought, lose the blurt's echo or a
+    # reworded copy of it ("full"); a segment after one that was all echo, what is left of the blurt ("full"); any
+    # other segment only whole sentences that copy it ("whole"). Off: the echo, from the first segment only.
+    on = bool(blurt) and (repeat_filter_on() if repeat_filter is None else repeat_filter)
+    fresh, first, rest_of_blurt, prev = True, True, None, 0
+    for f, label in zip(found, labels):
         text = f["text"]
-        if k == 0 and blurt:
-            text = dedupe_blurt(text, blurt)
+        if THINK_RE.search(masked, prev, f["start"]):
+            fresh = True                                   # her thought came between: she starts again
+        prev = f["start"]
+        if label and (label[1] or layout):
+            section = label[0]
+            continue
+        if section in ("thought", "action"):
+            section, fresh = None, True
+            moved.append(strip_sfx(text).strip())
+            continue
+        section = None
+        said = text
+        if on:
+            against, mode = ((blurt, "full") if fresh else (rest_of_blurt, "full") if rest_of_blurt
+                             else (blurt, "whole"))
+            tags, kept = cut_echo(text, against, mode)
+            rest_of_blurt = echo_remainder(text, against) if mode == "full" and not kept else None
+            if kept != text:
+                said = text[_lead_tags(text):]            # what was compared: the sound tags that open it aside
+            text = tags + kept
+        else:
+            if blurt and first:
+                text = dedupe_echo_only(text, blurt)
+            kept = text
+        fresh = first = False
+        if cuts is not None:
+            cuts.append((said, kept))
         if text:
             segments.append({"text": text, "tone": f["tone"]})
     speech = " ".join(strip_sfx(s["text"]).strip() for s in segments).strip()
     speech = " ".join(speech.split())
     after = masked[think_m.end():] if think_m else masked
-    thought_lines = []
+    thought_lines = [m for m in moved if m]
     for ln in after.splitlines():
         ln = SAY_RE.sub("", ln)
         ln = TAG_RE.sub("", ln)

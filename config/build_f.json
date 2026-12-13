@@ -25,12 +25,14 @@
   "legacy_consolidation": false,
   "memory_profile": "live",
   "settlement_enabled": true,
+  "repeat_filter": true,
   "drain_cancelled_streams": true,
   "drain_deadlines_s": {
     "surface": 30,
     "deep": 90,
     "reflection": 120
   },
+  "advise_per_hour": 600,
   "drain_max_per_phase": 4,
   "tts_first_audio_timeout_ms": 2000,
   "tts_sentence_timeout_ms": 10000,

@@ -1575,6 +1575,41 @@ ENV_IMPORTS = (
 )
 
 
+def discord_wanted():
+    """Discord is switched on with a token in config/messengers.json, so the messengers service imports discord.py in
+    speech_python (the deep pre-flight checks it then)."""
+    try:
+        block = json.loads((ROOT / 'config' / 'messengers.json').read_text('utf-8-sig')).get('discord')
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(block, dict) and block.get('enabled') is True and bool(str(block.get('token') or '').strip())
+
+
+def discord_missing_row(python, system=os.name):
+    """The pre-flight's words for a speech_python without discord.py while Discord is on, as the README writes them
+    for this system (Update_OpenAmika.bat and backslashes on Windows; ./update_openamika.sh and the venv's python as
+    it is written, shown(), on Linux). The update installs speech/requirements.txt into envs/speech only: an install
+    on environments of its own installs it itself. On Linux a venv's bin/python is a link to a Python outside
+    envs/speech, so only the folders it is in are resolved there (scripts/setup_core.py does the same)."""
+    speech, given = ROOT / 'envs' / 'speech', Path(python)
+    try:
+        if system == 'nt':
+            ours = given.resolve().is_relative_to(speech.resolve())
+        else:
+            ours = Path(os.path.realpath(given.parent), given.name).is_relative_to(os.path.realpath(speech))
+    except (OSError, ValueError):
+        ours = False
+    if system != 'nt':
+        if ours:
+            return 'not installed, so Discord stays off: stop OpenAmika and run ./update_openamika.sh'
+        return (f'not installed in {shown(python)}, so Discord stays off, and ./update_openamika.sh installs it into '
+                f'envs/speech only: run {shlex.quote(shown(python))} -m pip install -r messengers/requirements.txt')
+    if ours:
+        return 'not installed, so Discord stays off: stop OpenAmika and run Update_OpenAmika.bat'
+    return (f'not installed in {python}, so Discord stays off, and Update_OpenAmika.bat installs it into envs\\speech '
+            f'only: run "{python}" -m pip install -r messengers\\requirements.txt')
+
+
 def vision_snapshot(vis):
     """(problem, words) about the pinned snapshot of her eyes' model in the Hugging Face cache, in the words
     brain/embed_server.py --check has for the embedder's: 'not cached yet' when its snapshot folder is not there at
@@ -2059,13 +2094,20 @@ def preflight(cfg, emb, vis, tools, tools_error, services, agents, procs, deep=F
                    f'IoT on from the Tools page to read and accept docs/IOT_DISCLAIMER.md')
     if deep:
         for key, packages in ENV_IMPORTS:
-            code = ('import importlib.util; names=' + repr(packages) +
+            # discord.py: only the messengers service imports it (in speech_python), and only while Discord is on with
+            # a token. Without it the rest of her runs, so it has a warning row of its own: Telegram needs none.
+            extra = ['discord'] if key == 'speech_python' and discord_wanted() else []
+            code = ('import importlib.util; names=' + repr(packages + extra) +
                     '; missing=[n for n in names if importlib.util.find_spec(n) is None]; print(",".join(missing))')
             if not cfg.get(key) or not Path(cfg[key]).is_file():
                 continue                              # its own row already says it is missing
             try:
                 out = subprocess.run([cfg[key], '-c', code], capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW).stdout.strip()
-                report.add('ok' if not out else 'err', f'{key} imports', 'all importable' if not out else f'missing modules: {out}')
+                missing = [name for name in out.split(',') if name]
+                rest = ','.join(name for name in missing if name not in extra)
+                report.add('ok' if not rest else 'err', f'{key} imports', 'all importable' if not rest else f'missing modules: {rest}')
+                if 'discord' in missing and extra:
+                    report.add('warn', f'{key} discord.py', discord_missing_row(cfg[key]))
             except Exception as error:
                 report.add('err', f'{key} imports', f'could not run: {error}')
         for label, block, cmd in (('embedder check', emb, ['brain/embed_server.py', '--check', '--model', (emb or {}).get('model', '')]),
@@ -2420,10 +2462,12 @@ def start_failure(svc, report=None):
     # Its log without what she heard, said or was sent (log_for_zip): the reason shows on the dashboard and, through
     # logs/preflight.json, on her pages (a phone over Tailscale opens them too) and in the diagnose zip. The words go
     # before a line is cut to fit, and before the patterns below look at it (a sentence that says "out of memory" is
-    # no reason). Nor is a line that names a chat (SENDER_START): a sender's name is left out of it, but a Discord
-    # channel's name stays, and whoever named the channel chose the words.
+    # no reason). Nor is a line that names a chat or a channel (SENDER_START, CHANNEL_START): the sender's and the
+    # channel's names are left out of it, but such a line is about one message or one channel, never why the service
+    # stopped, and whoever wrote her or named the channel chose the words around those names.
     lines = log_for_zip(log_since_start(svc.name))
-    text = '\n'.join(line for line in lines if not first_found(SENDER_START, line))
+    text = '\n'.join(line for line in lines
+                     if not first_found(SENDER_START, line) and not first_found(CHANNEL_START, line))
     for pattern, words in START_FAILURES:
         match = pattern.search(text)
         if match:
@@ -2526,8 +2570,21 @@ SECRET_TEXT = re.compile(r'sk-or-v1-[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{20,}|hf_[A
 AUTH_SCHEME = re.compile(r'(?i)^\s*(?:bearer|basic)\s+')    # the scheme an Authorization header's value begins with
 
 
+def never_say_entries(messengers):
+    """The never-say lines of config/messengers.json (discord.listen.never_say: what she must not post in a channel
+    open to everyone, such as a real name or an address) that are four characters or longer, as written. They are
+    cut from the diagnose zip as a secret is: a log line can hold one in what someone wrote. A shorter one would cut
+    pieces out of every other line."""
+    discord = messengers.get('discord') if isinstance(messengers, dict) else None
+    listen = discord.get('listen') if isinstance(discord, dict) else None
+    entries = listen.get('never_say') if isinstance(listen, dict) else None
+    return {entry.strip() for entry in entries if isinstance(entry, str) and len(entry.strip()) >= 4} \
+        if isinstance(entries, list) else set()
+
+
 def known_secrets():
-    """Secret values this install holds (brain/.env, the bots' tokens, the helpers' keys), cut out of anything shared."""
+    """Secret values this install holds (brain/.env, the bots' tokens, the helpers' keys, and her never-say lines of
+    four characters or more), cut out of anything shared."""
     values = {v for v in read_env(ROOT / 'brain' / '.env').values() if len(v) >= 8}
 
     def walk(node, name=''):
@@ -2541,9 +2598,12 @@ def known_secrets():
             values.add(node)
     for rel in ('config/messengers.json', 'config/tools.json'):
         try:
-            walk(json.loads((ROOT / rel).read_text('utf-8-sig')))
+            data = json.loads((ROOT / rel).read_text('utf-8-sig'))
         except (OSError, ValueError):
-            pass
+            continue
+        walk(data)
+        if rel == 'config/messengers.json':
+            values |= never_say_entries(data)
     for name in ('HF_TOKEN', 'OPENROUTER_API_KEY', 'API_SERVER_KEY'):
         if len(os.environ.get(name, '')) >= 8:
             values.add(os.environ[name])
@@ -2585,65 +2645,129 @@ def tail_lines(path, count=200):
 
 
 # What she heard, what she said and what people wrote her, where the services log it: speech/api.py (what the
-# microphone heard, her reply on its way to her voice), messengers/service.py (a Discord or Telegram message and who
-# sent it) and the voice server (a sentence it could not speak). The diagnose zip keeps these lines, with their time,
-# service and event, but not the words or the sender, and so does what the launcher says of a component that stopped
-# (start_failure: its last log line). A log line changed there needs its pattern changed here:
-# tests/test_launch_diagnose_words.py writes one line of each kind with the services' own format strings.
+# microphone heard, her reply on its way to her voice), the messengers service (a Discord or Telegram message, who
+# sent it and in which channel, and the other text its lines can carry) and the voice server (a sentence it could not
+# speak). The diagnose zip keeps these lines, with their time, service and event, but not the words, the sender or
+# the channel's name, and so does what the launcher says of a component that stopped (start_failure: its last log
+# line). A log line changed there needs its pattern changed here: tests/test_launch_diagnose_words.py writes every
+# log line of the messengers service, and one line of each kind of the other two, with the services' own format
+# strings.
 # _WORDS: the words as repr() wrote them, or as words_left_out() left them (a line can go through it twice: the
-# launcher's report of a component that stopped does, when it is saved and again for the zip).
-_WORDS = r"""(?P<words>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|<\d+ characters left out>)"""
+# launcher's report of a component that stopped does, when it is saved and again for the zip). (?P<plain>…): text a
+# line writes without quotes, up to where the pattern says it ends.
+# No line may keep a pattern busy, however long someone made it (a log can hold a line of any length): every stretch
+# of a line that a pattern below skips, or takes up to a mark that may not come, has a bound far above what the
+# services write there (a peer address; the language fields; the voice server's numbers; a channel's name or the
+# place of a chat: _ONE, at most 120 characters, where Discord allows 100 for a channel's name; a sender's name or a
+# Discord handle: _NAME, at most NAME_BOUND characters, where Telegram allows 64 for a first name and Discord 32), or
+# ends at the first quote that closes it, or at the end of the line. So a pattern looks at most a few hundred
+# characters past each place where its beginning stands, and a line made of nothing but such beginnings (the words
+# in a line can be anything) is read in a fraction of a second, not in minutes. A longer name is taken for a line
+# cut short in the name (SENDER_START, CHANNEL_START: everything after "with @" or "#" goes), and a [lang] line
+# without " text=" in reach loses everything after its beginning.
+_QUOTED = r"'(?:[^'\\]|\\.)*'" + '|' + r'"(?:[^"\\]|\\.)*"'
+_WORDS = r'(?P<words>' + _QUOTED + r'|<\d+ characters left out>)'
 _ESCAPE = re.compile(r'\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)')   # one character in repr()
-# Every stretch of a line that a pattern below skips, or takes up to a mark that may not come, has a bound far above
-# what the services write there: a peer address; the language fields; the voice server's numbers; the place of a chat
-# (at most a Discord channel name, 100 characters); a sender's name (at most 64 characters on Telegram, 32 on
-# Discord). So a pattern looks at most a few hundred characters past each place where its beginning stands, and a
-# line made of nothing but such beginnings (the words in a line can be anything) is read in a fraction of a second,
-# not in minutes. A longer name is taken for a line cut short in the name (SENDER_START: everything after "with @"
-# goes), and a [lang] line without " text=" in reach loses everything after its beginning.
 _DIALOG = r'\[dlg [^\]]{0,100}\] '
-_CHAT = r'(?:Discord|Telegram) .{0,120}? with @'                      # the chat label up to the sender's name
+_TEXTS = r'\[messengers\] '                                   # the messengers service: messengers/*.py
+_ONE = r'.{1,120}'
 NAME_BOUND = 200
 _NAME = f'.{{1,{NAME_BOUND}}}'
+_ERROR = r'\w+: (?P<plain>.{1,200})'                          # an error with its kind: the advisors cut it to 160
+# Her nine sounds as the messengers service names them in its log (messengers/core.py SFX_NAMES), each with its emoji
+# or "dropped", and the count of the other tags it dropped: "Sigh → 😮‍💨, Light_cough dropped, 2 other tags dropped".
+SOUND_NAMES = ('Laugh', 'Can_t_help_laughing', 'Soft_hmph', 'Sigh', 'Deep_breath', 'Yawn', 'Sniff', 'Light_cough',
+               'Throat_clear')
+_SOUND = r'(?:(?:' + '|'.join(SOUND_NAMES) + r')(?: → [^\s,]{1,12}| dropped)|\d{1,6} other tags? dropped)'
+_SOUND_LIST = _SOUND + r'(?:, ' + _SOUND + r')*'
 WORDS_IN_LOGS = [re.compile(pattern) for pattern in (
     _DIALOG + r'interrupt AI(?: \(gate passed\))?, my_partial=' + _WORDS + '$',
     _DIALOG + r'partial #\d+ \([\d.]+s\)(?: trivial, skip AI)?: ' + _WORDS + '$',
     _DIALOG + r'partial #\d+ \([\d.]+s\) trivial UNDER INTERRUPT: ' + _WORDS + ' -> noise placeholder$',
     _DIALOG + r'commit dropped: the same text was committed [\d.]+s ago: ' + _WORDS + '$',
-    _DIALOG + r'commit \(reuse partial id=[^)]*\): ' + _WORDS + r'; buffered chunks=\d+$',
+    _DIALOG + r'commit \(reuse partial id=[^)]{0,100}\): ' + _WORDS + r'; buffered chunks=\d+$',
     _DIALOG + r'commit \(fresh ASR [\d.]+s\): ' + _WORDS + '$',
     _DIALOG + r'commit fresh trivial, skip AI: ' + _WORDS + '$',
     _DIALOG + r'think-mode filler spoken=\w+: ' + _WORDS + '$',
     _DIALOG + r'skip empty/punct-only fragment: ' + _WORDS + '$',
-    _DIALOG + r'tts request #\d+ turn=\S* emotion=\S* lang=\S*: ' + _WORDS + '$',
+    _DIALOG + r'tts request #\d+ turn=\S{0,100} emotion=\S{0,100} lang=\S{0,100}: ' + _WORDS + '$',
     r'\[lang\] (?:expected=|MISMATCH |short-ja-interjection )(?:.{0,200}? text=)?(?P<plain>.*)$',
     r' → her: ' + _WORDS + '$',
+    # a brain error that is not posted where everyone reads; what was typed for discord.owner in place of an id
+    _TEXTS + r'turn \S+: not posted in a public place: ' + _WORDS + '$',
+    _TEXTS + r'config: discord\.owner is ' + _WORDS + ', which is not a Discord user id ',
+    # keys of discord.listen that are not read, each in quotes: a channel's or a person's name typed where an id
+    # belongs is one
+    _TEXTS + r'config: discord\.listen has entries that are not read: (?P<plain>(?:' + _QUOTED + ')(?:, (?:' + _QUOTED
+    + r'))*|<\d+ characters left out>) in ',
+    # the same for the other keys of the file that cannot be read (a name typed where a switch or an id belongs)
+    _TEXTS + r'config: the file has entries that are not read: (?P<plain>(?:' + _QUOTED + ')(?:, (?:' + _QUOTED
+    + r'))*|<\d+ characters left out>) in ',
+    # her sound tags: the service writes only her nine sounds (and how many other tags it dropped), which stay; any
+    # other list is what an older service wrote, whatever stood between 【 and 】, and goes. A status that is not one
+    # of the three words her brain sends (cut to 40).
+    _TEXTS + r'turn \S+: sound tags: (?!' + _SOUND_LIST + r'$)(?P<plain>.*)$',
+    _TEXTS + r'turn \S+: she chose not to answer \(status: (?!(?:ok|unfinished|not-for-me)?\)$)(?P<plain>.{1,40})\)$',
+    # an advisor's error: the kind of error stays, its text goes (it can hold what a decision server answered). A
+    # reason in the service's own words ("timeout", "advisor_url is not set") has no kind in front and stays whole.
+    _TEXTS + r'discord: post check .{1,120}? got no answer(?: for \d+ of \d+ pieces)? \(' + _ERROR
+    + r'\) in \d+ ms; held back$',
+    _TEXTS + r'discord: chime-in advisor .{1,120}? got no answer \(' + _ERROR
+    + r'\) in \d+ ms; P\(YES\) 0, she stays quiet, and the status says so until it answers again$',
     r' voice: GPT-SoVITS found nothing to speak in ' + _WORDS + '$',
     r' voice: GPT-SoVITS returned \d+ Hz audio for ' + _WORDS + r'; resampled to \d+ Hz$',
     r' voice: sentence \d+/\d+: .{0,300}?, kept a take with [\d.]+ s(?:, still short)?: ' + _WORDS + '$',
 )]
-# The lines that name the chat (its label: "Telegram chat with @name", ...), each with the mark that follows the name.
-# The name runs to the last such mark within its bound: the last " → her: " that the words follow (their opening
-# quote, or what was put in their place), the last ": " before the error, the last ") is not reachable: ". A sender
-# picks their own name, and it can hold that mark too; what the service wrote after the name then loses its beginning
-# instead (an error that holds ": " keeps what follows its last one).
+# Who wrote her: the lines that name the chat (its label: "Telegram chat with @name", "Discord DM with @name" or
+# "Discord #channel with @name"), and the lines about a server channel that write a Discord handle on its own, each
+# with the mark that follows the name. The name runs to the last such mark within its bound: the last " → her: " that
+# the words follow (their opening quote, or what was put in their place), the last ": " before the error, the last
+# ") is not reachable: ", and so on. A sender picks their own name (a bot's, a Telegram first name), and it can hold
+# that mark too; what the service wrote after the name then loses its beginning instead (an error that holds ": "
+# keeps what follows its last one).
+_CHAT = r'(?:Discord|Telegram) .{0,120}? with @'                      # the chat label up to the sender's name
+_TURN_TO = r'turn \S+: (?:\w+|halted at \w+|given up after [\d.]+s) · \d+ message\(s\) to '    # how a turn ended
+_PLACE = r'(?: \(place: [^)]{0,120}\))?'                      # the rules of a channel with an entry of its own
 _SENDER_LINES = (
-    (r'\[messengers\] ' + _CHAT, r""" → her: (?=['"<])"""),
-    (r'\[messengers\] turn \S+: \w+ · \d+ message\(s\) to ' + _CHAT, '$'),
-    (r'\[messengers\] turn \S+: could not send to ' + _CHAT, ': '),
-    (r'\[messengers\] last chat \(' + _CHAT, r'\) is not reachable: '),
+    # a line that begins with the chat label
+    (_TEXTS + _CHAT, r"""(?: → her: (?=['"<])|: could not send as a reply \(|: Discord refused her message \(HTTP """
+     r'|: \d+ turns from public places already wait for her; |: waited \d+ s for her, over the \d+ s of its place; '
+     r'|: her brain is not connected; |: the bot was started again before this message became a turn; )'),
+    # a line that ends with it, and the two that name it in the middle
+    (_TEXTS + _TURN_TO + _CHAT, '$'),
+    (_TEXTS + r'turn \S+: could not send to ' + _CHAT, ': '),
+    (_TEXTS + r'(?:discord: her )?last chat \(' + _CHAT, r'\) (?:is not reachable: |is a DM with someone who is not '
+     r'discord\.owner; |does not say it is his; |is now a )'),
+    # a Discord handle: who she answers in a server channel, who is over a public channel's limits
+    (_TEXTS + r'discord #' + _ONE + '?' + _PLACE + r': \w+ · @', '$'),
+    (_TEXTS + r'discord #' + _ONE + r'?: @', r' has started \d+ turn\(s\) within \d+ s; only overheard until one of '
+     r'them is that old$'),
+    (_TEXTS + r'discord: channel \d+: \d+ turn\(s\) answering @', r' were held back within \d+ s; '),
 )
 SENDER_IN_LOGS = [re.compile(f'{before}(?P<name>{_NAME}){mark}') for before, mark in _SENDER_LINES]
-# The same mark further on in the line, which a name taken once may still reach (words_left_out)
-SENDER_MARK = {pattern: re.compile(mark) for pattern, (_, mark) in zip(SENDER_IN_LOGS, _SENDER_LINES) if mark != '$'}
-NAME_LEFT_OUT = '<name left out>'
-# What comes before the words (up to their opening quote) or before the sender in each of those lines. A line that
-# begins like one of them but does not end like it was cut short: launchers before 2026-12 kept a stopped component's
-# last log line in logs/preflight.json as it was, cut to 160 columns (the closing quote gone), and a log can be read
-# while its service is in the middle of a line. Such a line loses everything after that beginning.
-WORDS_START = [re.compile(p.pattern[:p.pattern.index('(?P<words>')] + """(?=['"])""")
-               for p in WORDS_IN_LOGS if 'words' in p.groupindex]
+# The same mark further on in the line, which a name taken once may still reach (words_left_out). A mark that ends
+# the line comes only once.
+SENDER_MARK = {pattern: re.compile(mark) for pattern, (_, mark) in zip(SENDER_IN_LOGS, _SENDER_LINES)
+               if not mark.endswith('$')}
+NAME_LEFT_OUT, CHANNEL_LEFT_OUT = '<name left out>', '<channel left out>'
+# In which channel. A server channel's name tells which server it is, and a thread's name is whatever its starter
+# typed. It stands between "#" and the sender, which is left out before this is looked for, and at the beginning of
+# a "discord #channel: …" line.
+CHANNEL_IN_LOGS = [re.compile(pattern) for pattern in (
+    _TEXTS + r'(?:' + _TURN_TO + r'|turn \S+: could not send to |(?:discord: her )?last chat \()?Discord #(?P<channel>'
+    + _ONE + r'?) with @' + NAME_LEFT_OUT,
+    _TEXTS + r'discord #(?P<channel>' + _ONE + r'?)(?:' + _PLACE + r': \w+ · @' + NAME_LEFT_OUT + r'$|: @'
+    + NAME_LEFT_OUT + r' has started |: \d+ accounts have started a turn within \d+ s, as many as are counted; an '
+    r'account that has not is only overheard until one of them is that old$)',
+)]
+# What comes before the words (up to their opening quote), the sender or the channel's name in each of those lines.
+# A line that begins like one of them but does not end like it was cut short: launchers before 2026-12 kept a stopped
+# component's last log line in logs/preflight.json as it was, cut to 160 columns (the closing quote gone), and a log
+# can be read while its service is in the middle of a line. Such a line loses everything after that beginning.
+WORDS_START = [re.compile(p.pattern[:p.pattern.index('(?P<words>')] + """(?=['"])""") if 'words' in p.groupindex
+               else re.compile(p.pattern[:p.pattern.index('(?P<plain>')]) for p in WORDS_IN_LOGS]
 SENDER_START = [re.compile(p.pattern[:p.pattern.index('(?P<name>')]) for p in SENDER_IN_LOGS]
+CHANNEL_START = [re.compile(p.pattern[:p.pattern.index('(?P<channel>')]) for p in CHANNEL_IN_LOGS]
 LEFT_OUT = re.compile(r'<\d+ characters left out>')         # what words_left_out() put in place of the words
 # The voice server copies the voice model's own output under "synthesis failed", and that output repeats the sentence.
 VOICE_FAILED = re.compile(r' voice: synthesis failed \(')
@@ -2657,11 +2781,12 @@ def first_found(patterns, line):
 
 
 def words_left_out(line):
-    """line with the words WORDS_IN_LOGS finds replaced by how many characters they had, and the sender SENDER_IN_LOGS
-    finds left out; a line that only begins like one of those (it was cut short: WORDS_START, SENDER_START) loses
-    what comes after that beginning. The pattern found first in the line counts: the words can themselves read
-    like a log line (someone texts her one), and they come after the line's own beginning. Every other line, and
-    everything else in the line, stays as it is, and so does a line that went through here before."""
+    """line with the words WORDS_IN_LOGS finds replaced by how many characters they had, and the sender and the
+    channel's name that SENDER_IN_LOGS and CHANNEL_IN_LOGS find left out; a line that only begins like one of those
+    (it was cut short: WORDS_START, SENDER_START, CHANNEL_START) loses what comes after that beginning. The pattern
+    found first in the line counts: the words can themselves read like a log line (someone texts her one), and they
+    come after the line's own beginning. Every other line, and everything else in the line, stays as it is, and so
+    does a line that went through here before."""
     whole, begun = first_found(WORDS_IN_LOGS, line), first_found(WORDS_START, line)
     if begun and (whole is None or begun.start() < whole.start()):
         line = f'{line[:begun.end()]}<the rest left out>'
@@ -2671,11 +2796,19 @@ def words_left_out(line):
         count = len(_ESCAPE.sub('_', words[1:-1])) if key == 'words' else len(words)
         if count and not LEFT_OUT.fullmatch(words):
             line = f'{line[:whole.start(key)]}<{count} characters left out>{line[whole.end(key):]}'
+    # The sender first: the channel's name is found by the sender that was left out after it. As with the words, a
+    # beginning found before the first whole line is a line cut short there (what follows it is someone's text, and
+    # can end like a line of the service's own).
     whole, begun = first_found(SENDER_IN_LOGS, line), first_found(SENDER_START, line)
-    if whole:
-        line = f"{line[:whole.start('name')]}{NAME_LEFT_OUT}{line[name_end(whole, line):]}"
-    elif begun:
+    if begun and (whole is None or begun.start() < whole.start()):
         line = f'{line[:begun.end()]}{NAME_LEFT_OUT}'       # cut short inside the name: the rest is the name
+    elif whole:
+        line = f"{line[:whole.start('name')]}{NAME_LEFT_OUT}{line[name_end(whole, line):]}"
+    whole, begun = first_found(CHANNEL_IN_LOGS, line), first_found(CHANNEL_START, line)
+    if begun and (whole is None or begun.start() < whole.start()):
+        line = f'{line[:begun.end()]}{CHANNEL_LEFT_OUT}'    # cut short inside the channel's name: the rest goes too
+    elif whole:
+        line = f"{line[:whole.start('channel')]}{CHANNEL_LEFT_OUT}{line[whole.end('channel'):]}"
     return line
 
 

@@ -32,10 +32,11 @@ import json
 import re
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _po_support import PROMPTS, extract_webui, pending_on, prepare_prompt_namespace  # noqa: E402
+from _po_support import FrozenDatetime, PROMPTS, extract_webui, pending_on, prepare_prompt_namespace  # noqa: E402
 import po_contract as pc  # noqa: E402
 
 CURRENT_USER = "Do you remember what I said about the Glass Orchard draft?"
@@ -50,6 +51,8 @@ INSTRUCTION_END = "以及你的想法和动作。"
 REFLECTION_CLOSING_START = "请按上面约定的格式输出"
 DEEP_HISTORY_HEADER = "[之前的对话]"
 SURFACE_HISTORY_HEADER = "[最近对话]"
+SELF_INITIATED_CUE = "（轮到你主动开口了——下面这些是你想说的，用你自己的话自然讲出来、别照着背：By the way, I tried the café.）"
+CHAT_RULE_PHRASES = ("一字不差", "自言自语都写进", "我心想，不要打引号")
 
 
 def _t(n, user, deep_raw, surface="", mode="think", **extra):
@@ -372,6 +375,132 @@ class PromptAssemblyTests(unittest.TestCase):
         self.assertEqual(parts["system"].count(REFLECTION_CLOSING_START), 1)
         self.assertIn(DEEP_REQUEST, parts["system"])
         self.assertLess(parts["system"].index(DEEP_REQUEST), parts["system"].rindex(REFLECTION_CLOSING_START))
+
+    # ------------------------------------------- what she quotes is posted to the chat
+    def _on_channel(self, channel):
+        """The turn being built came from `channel` ("" the stage): what webui._turn_delivery reads off the turn."""
+        real = self.ns["_turn_delivery"]
+        self.ns["_turn_delivery"] = lambda turn_id=None: (channel, True)
+        self.addCleanup(self.ns.__setitem__, "_turn_delivery", real)
+
+    def _deep_on(self, channel, *, self_initiated=False, blurt=None, interrupt=False):
+        self._on_channel(channel)
+        if not self_initiated:
+            return self.deep(blurt=blurt, interrupt=interrupt)
+        self._set()
+        self.state["turns"][-1].update(user="", f_user_text="", open_cue=SELF_INITIATED_CUE)
+        return self.ns["build_messages"]("", **self._lang_kwargs())
+
+    def test_text_channels_tell_her_quoted_text_is_posted(self):
+        for channel in ("discord", "telegram"):
+            for self_initiated in (False, True):
+                parts = self._deep_on(channel, self_initiated=self_initiated)
+                instruction_line = non_empty_lines(parts["system"])[-2]
+                for phrase in CHAT_RULE_PHRASES:
+                    self.assertIn(phrase, instruction_line, f"{channel} self_initiated={self_initiated}")
+                    self.assertNotIn(phrase, parts["system_static"], "rule must stay out of the cached prefix")
+                self.assertEqual(parts["system_static"], self._deep_on("")["system_static"], channel)
+        self.assertIn(SELF_INITIATED_CUE, self._deep_on("discord", self_initiated=True)["system_dynamic"])
+
+    def test_stage_deep_instructions_are_unchanged(self):
+        expected = {
+            (None, False): "回复你想说的话（如果你想说），说出口的话打上引号、前面带上[register_emotion]语气标签，以及你的想法和动作。",
+            (BLURT, False): "接着你刚刚已经脱口而出的话，继续回复你想说的话（如果你想继续说），说出口的话打上引号、前面带上[register_emotion]语气标签，以及你的想法和动作。",
+            (None, True): "回应对方突然的打断（如果你想说），可以顺着对方的打断说，也可以继续补完你本来想说但没说完的话；说出口的话打上引号、前面带上[register_emotion]语气标签，以及你的想法和动作。",
+            (BLURT, True): "接着你刚刚已经脱口而出的话，继续回应对方突然的打断（如果你想继续说），可以顺着对方的打断说，也可以补完你本来想说但没说完的话；说出口的话打上引号、前面带上[register_emotion]语气标签，以及你的想法和动作。",
+        }
+        for (blurt, interrupt), line in expected.items():
+            parts = self._deep_on("", blurt=blurt, interrupt=interrupt)
+            self.assertTrue(non_empty_lines(parts["system"])[-2].strip().endswith(line), line)
+            for phrase in CHAT_RULE_PHRASES:
+                self.assertNotIn(phrase, parts["system"])
+
+    def test_surface_is_not_given_the_chat_rule(self):
+        self._on_channel("discord")
+        for phrase in CHAT_RULE_PHRASES:
+            self.assertNotIn(phrase, self.surface()["system"])
+
+
+@pending_on("brain")
+class HerClockIsHis(unittest.TestCase):
+    """Her local clock (the time line and the weekday of her day) is in the prompt of his company only: in a public
+    place or a DM with someone else she cannot tell anyone what time it is where he lives (decision D15)."""
+
+    @classmethod
+    def setUpClass(cls):
+        ns = cls.ns = prepare_prompt_namespace(extract_webui())
+        ns["build_memories_block"] = lambda *a, **k: MEM_A
+        ns["_unconsolidated_turns"] = lambda *a, **k: fixture_turns()
+        cls.viewer = ["owner"]
+        ns["_current_audience"] = lambda: cls.viewer[0]
+
+    def setUp(self):
+        self.viewer[0] = "owner"
+
+    def prompts(self):
+        kw = {"reply_lang": "en"} if "reply_lang" in inspect.signature(self.ns["build_messages"]).parameters else {}
+        return {"deep": self.ns["build_messages"](CURRENT_USER, **kw)["system"],
+                "surface": self.ns["build_surface_messages"](CURRENT_USER)["system"],
+                "reflection": self.ns["build_thinking_messages"](DEEP_REQUEST)["system"]}
+
+    def test_his_own_turn_has_her_clock_and_a_public_turn_has_none(self):
+        for role, system in self.prompts().items():           # the frozen clock: Friday 21:30
+            self.assertIn("现在是星期五晚上21点", system, role)
+            self.assertIn("今天是星期五", system, role)
+        for audience in ("public:discord:60", "dm:discord:2"):
+            self.viewer[0] = audience
+            for role, system in self.prompts().items():
+                with self.subTest(audience=audience, role=role):
+                    self.assertNotIn("现在是", system)
+                    self.assertNotIn("星期", system)
+                    self.assertNotIn("{weekday", system)
+                    self.assertEqual(pc.leftover_placeholders(system), [])
+
+    def test_the_time_lines_of_a_public_turns_history_say_how_long_ago_but_not_the_time_of_day(self):
+        old = dict(fixture_turns()[0], turn_id="t0", ts="2026-09-25 08:40:00")      # this morning, by her clock
+        self.ns["_unconsolidated_turns"] = lambda *a, **k: [old] + fixture_turns()
+        self.addCleanup(self.ns.__setitem__, "_unconsolidated_turns", lambda *a, **k: fixture_turns())
+        periods = ("清晨", "上午", "中午", "下午", "傍晚", "晚上", "深夜", "凌晨")
+
+        def opening():
+            line = next(ln for ln in self.ns["build_deep_history"]().splitlines() if ln.startswith("（下面这段是"))
+            return line
+        self.assertTrue(any(p in opening() for p in periods), opening())
+        self.viewer[0] = "public:discord:60"
+        self.assertFalse(any(p in opening() for p in periods), opening())
+
+    def at(self, fixed, build):
+        """build() with her clock frozen at `fixed`."""
+        clock = type("Clock", (FrozenDatetime,), {"FIXED": fixed})
+        saved = self.ns["datetime"]
+        self.ns["datetime"] = clock
+        try:
+            return build()
+        finally:
+            self.ns["datetime"] = saved
+
+    def test_outside_his_company_the_day_she_had_and_her_scene_do_not_follow_her_clock(self):
+        # the day she had and the scene she is in are picked by her clock (a weekend morning by the lake, the light
+        # off at night): outside his company neither is in the prompt, and the prompt reads the same at any hour
+        self.ns["_unconsolidated_turns"] = lambda *a, **k: []
+        self.addCleanup(self.ns.__setitem__, "_unconsolidated_turns", lambda *a, **k: fixture_turns())
+        zone = FrozenDatetime.FIXED.tzinfo
+        saturday_morning, tuesday_night = datetime(2026, 9, 26, 10, 15, tzinfo=zone), datetime(2026, 9, 29, 23, 40,
+                                                                                               tzinfo=zone)
+        words = ("清晨", "上午", "中午", "下午", "傍晚", "晚上", "深夜", "凌晨", "周末", "星期", "现在是")
+
+        def block():
+            return self.ns["_fill_deep_defaults"]("{daily_context}||{current_scene}||{current_time}",
+                                                  memories_override="", history_override="")
+        self.assertNotEqual(self.at(saturday_morning, block), self.at(tuesday_night, block))      # his company
+        for audience in ("public:discord:60", "dm:discord:2"):
+            self.viewer[0] = audience
+            with self.subTest(audience=audience):
+                text = self.at(saturday_morning, block)
+                self.assertEqual(text, self.at(tuesday_night, block))
+                self.assertEqual([w for w in words if w in text], [], text)
+                self.assertEqual(text, "||" + self.ns["ROOM_SCENE"] + "||")
+                self.assertEqual(self.at(saturday_morning, self.prompts), self.at(tuesday_night, self.prompts))
 
 
 if __name__ == "__main__":

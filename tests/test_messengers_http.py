@@ -37,10 +37,11 @@ class StandInBrain:
     connected = True
 
     def __init__(self, svc):
-        self.svc, self.got = svc, []
+        self.svc, self.got, self.origins = svc, [], []
 
-    async def send(self, text, turn_id, context, channel=""):
+    async def send(self, text, turn_id, context, channel="", origin=None):
         self.got.append((text, channel))
+        self.origins.append(origin)         # who spoke and who may be told (Chat.origin); None is him
 
         async def answer():
             await self.svc.outbox.on_event("deep_done", {"turn_id": turn_id, "speech": "hello from her"})
@@ -245,6 +246,7 @@ def test_a_script_texts_her_with_the_action_header_and_json(svc):
     assert brain_before == []                                   # neither refused call reached her
     assert answered[0] == 200 and answered[1] == {"ok": True, "replies": ["hello from her"], "finished": True}
     assert svc.brain.got == [("ping", "local")]
+    assert svc.brain.origins == [None]              # the local text channel is him, in his own company
 
 
 @pytest.mark.parametrize("host,local", [("127.0.0.1:5215", True), ("localhost:5215", True), ("LOCALHOST", True),

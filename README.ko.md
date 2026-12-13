@@ -205,7 +205,12 @@ powershell -ExecutionPolicy Bypass -File scripts\update_once.ps1
 적으세요([speech/README.md](speech/README.md) 참고). Discord·Telegram 서비스(포트 5215)에 POST하는 직접 만든
 스크립트는 `X-Build-F-Action: messengers` 헤더와 JSON 본문을 보내야 하며, 없으면 `403` 또는 `415`가 돌아옵니다
 ([docs/MESSENGERS.md](docs/MESSENGERS.md)). Tools 화면은 도우미의 키를 `__OPENAMIKA_KEEP_SECRET__`로 표시하고(저장해도
-키는 유지됩니다), 진단 ZIP에는 Amika가 들은 말과 한 말이 들어가지 않습니다.
+키는 유지됩니다), 진단 ZIP에는 Amika가 들은 말과 한 말이 들어가지 않습니다. Discord의 경우 업데이트가
+discord.py를 설치합니다. 허용 목록에 계정이 두 개 이상이면 Setup → Text her → **Your own Discord user id**에
+자신의 ID를 입력하세요. 그렇지 않으면 Amika는 어느 계정이 나인지 알 수 없습니다. 서버 채널 듣기, 스스로 대화에
+끼어들기, 모든 사람에게 연 채널은 새 기능이며 직접 켜기 전까지 꺼져 있습니다([docs/MESSENGERS.md](docs/MESSENGERS.md)).
+Setup → You & Amika → **Skip what she just said**는 새 설정이며 기본값은 켜짐입니다. 끄면 예전처럼 똑같이 되풀이한
+첫마디만 뺍니다.
 
 ## Amika 소개
 
@@ -281,13 +286,26 @@ Amika는 음성과 텍스트로 실시간 대화하고, 여러분을 기억하�
 | 웹캠(시각 기능) | 카메라를 켰을 때만 봅니다. 로컬의 작은 모델이 이미지를 설명하고, 언어 모델에는 그 설명만 전달됩니다. | Use 화면의 카메라 버튼. `settings.json`의 `"vision": {"enabled": false}`로 시각 기능을 제거할 수 있습니다. |
 | 화면과 PC(브라우저, 파일, 이메일 초안) | 심부름을 요청했을 때 Hermes Agent나 nanoMuse 도우미를 통해서만 접근합니다. 위험한 작업은 승인을 기다립니다. | Tools 화면의 도우미 스위치. 설정 전까지 꺼져 있습니다. |
 | 스마트 홈(Zigbee 플러그) | 연결한 플러그만 제어하며, IoT 안전 고지에 동의해야 사용할 수 있습니다. | Tools 화면의 IoT 스위치. `IoT\Setup_IoT_admin.bat`는 이 기능을 위한 선택적 설치입니다. |
-| Discord와 Telegram | 자신의 서버와 봇을 통해 텍스트만 주고받습니다. 허용한 사용자 ID만 접근할 수 있습니다. | Setup → Text her |
+| Discord와 Telegram | 자신의 봇을 통해 텍스트만 주고받습니다. 허용한 사용자 ID만 접근할 수 있습니다. 단, Discord 채널 하나를 모든 사람에게 연 경우는 예외이며, 이 기능은 직접 켜기 전까지 꺼져 있습니다. | Setup → Text her |
 
 Semi-Local에서는 입력한 말의 텍스트, 해당 대화에 필요한 기억, 카메라의 장면 설명이 OpenRouter로 전달됩니다.
-음성과 카메라 이미지는 내 PC에 남습니다. Fully Local에서 도우미를 사용하지 않으면 PC 밖으로 전송하지 않습니다.
+음성과 카메라 이미지는 내 PC에 남습니다. Fully Local에서 도우미와 Discord·Telegram 봇을 사용하지 않으면 PC 밖으로
+전송하지 않습니다.
 OpenRouter의 제공업체가 이 텍스트를 보관하거나 학습에 쓸 수 있는지는 OpenRouter 계정의
 [개인정보 설정](https://openrouter.ai/settings/privacy)에서 정합니다. 모델마다 정해진 제공업체 하나만 쓰므로, 설정에서
 그 제공업체를 제외하면 Setup → Brain에서 다른 모델을 고를 때까지 그 모델의 답변이 실패합니다.
+
+Discord나 Telegram 봇을 쓰면 사람들이 Amika에게 쓴 글과 Amika의 답은 그 메신저를 거치며, Amika가 답하는 메시지는
+내가 한 말처럼 언어 모델로 전달됩니다. Discord에서는 보낸 사람의 표시 이름과 핸들도 함께 전달됩니다(Amika가 내가 보낸
+것으로 여기는 DM과, 모든 사람에게 연 채널에서 내가 보낸 메시지는 제외). Discord의 서버 채널을 듣게 할 수도
+있습니다. 그러면 그 채널의 최근 몇 줄(기본 8줄, 이름과 핸들 포함)이 그 채널에서의 다음 답과 함께 전달됩니다.
+**Join in without being asked**를 켜고 Amika의 모델이 클라우드 제공업체에 있으면, 질문할 때마다 채널의 최근 몇 줄이
+이름과 핸들과 함께 그 제공업체로 전달됩니다. 모든 사람에게 연 채널에서는 그곳의 누구나 Amika와 대화할 수 있고, 답할
+때마다 내 모델 계정으로 비용이 나갑니다. 답을 올리기 전에 그 답과 답하는 메시지가 답을 검사하는 쪽(기본값은 Amika
+자신의 모델)으로 전달됩니다. 그런 대화는 나와 Amika의 다른 대화, 나에 대한 기억, 내 이름과 도시, Amika의 시계,
+도우미를 받지 못합니다. 채널별로 켜지 않는 한 그곳에서 한 말은 기억에 남지 않으며, **Never say there** 목록의 항목이
+들어간 답은 올라가지 않습니다. 그래도 원치 않는 말을 하도록 유도될 수 있으니, 먼저
+[모든 사람에게 채널을 열기 전에](docs/MESSENGERS.md#before-a-public-place-is-switched-on)를 읽으세요.
 
 나중에 기억을 초기화하려면 Setup → Danger zone → **Wipe memory**를 선택하세요. 모든 대화와 사실을 잊으며,
 `memory_f\backups\`에 백업이 남습니다. 대화 중이면 몇 초간 기다린 뒤 현재 작업을 중단하는 **Force wipe**를
@@ -302,7 +320,8 @@ Windows가 해당 포트를 예약한 경우 다음 빈 포트로 옮기며 콘�
 첫 방문에서는 이름, 도시, 그리고 `brain\.env`에 아직 없다면 OpenRouter 키를 묻습니다. 전원 버튼을 누르고 말하거나
 입력하세요. 브라우저가 소리를 재생할 수 있도록 페이지를 한 번 클릭하세요. 말을 멈추면 Amika가 먼저 말을 걸 수 있습니다.
 대기 시간은 Amika의 음성이 끝난 시점부터 계산하며, Setup → You & Amika → **When you go quiet**에서
-Normal, Rare, Off 중 선택할 수 있습니다.
+Normal, Rare, Off 중 선택할 수 있습니다. 하려던 말이 방금 한 말의 되풀이일 뿐이면 그 말을 빼고, 내가 다시 말할 때까지
+조용히 있습니다(Setup → You & Amika → **Skip what she just said**, 기본값은 켜짐).
 
 각 페이지 오른쪽 위 표시등은 상태를 나타냅니다. 초록색이면 정상이며, 클릭하면 문제가 있는 부분을 볼 수 있습니다.
 종료하려면 `Stop_OpenAmika.bat`를 더블클릭하거나 콘솔에서 Ctrl+C를 누르세요. 실행하지 않고 준비 상태를 확인하려면
@@ -338,11 +357,16 @@ Normal, Rare, Off 중 선택할 수 있습니다.
 | Setup 화면에 `Model selection is busy`가 표시됨 | 옆의 **Unlock**을 누르면 현재 작업을 중단하고 모델을 전환합니다. |
 | 콘솔의 brain 항목 또는 Setup의 `brain start`가 빨간색임 | 포트 사용 중, 환경 손상, 모델 용량 초과, 키 누락 등 원인이 해당 행에 표시됩니다. |
 | Tools 화면에서 도우미 카드가 빨간색이거나 Hermes/nanoMuse에 연결할 수 없다고 함 | `envs\brain\Scripts\python.exe launch.py --check`를 실행하고 `agent`, `hermes key` 항목을 확인하세요. 메시지와 해결 방법은 [docs/TOOLS.md](docs/TOOLS.md#when-it-does-not-work)에 있습니다. |
+| Discord에서 Amika가 나를 손님처럼 대하거나 Setup → Text her에 `She cannot tell which listed account is you`가 표시됨 | **Your own Discord user id**에 자신의 ID를 입력하고(Discord: 사용자 설정 → 고급 → 개발자 모드, 그다음 내 이름을 오른쪽 클릭 → 사용자 ID 복사) **Save & connect**를 누르세요. |
+| Setup → Text her에 `discord.py is missing: stop OpenAmika and run Update_OpenAmika.bat.`(Linux: `… run ./update_openamika.sh.`)가 표시됨 | 그대로 하세요. 또는 Amika를 멈춘 상태에서 `envs\speech\Scripts\python.exe -m pip install -r messengers\requirements.txt`(Linux: `envs/speech/bin/python -m pip install -r messengers/requirements.txt`)를 실행하세요. |
+| `Discord has not granted the Message Content Intent, so she hears @mentions only.` | Discord Developer Portal → 내 애플리케이션 → Bot → Privileged Gateway Intents → Message Content Intent → Save Changes, 그다음 카드에서 **Reconnect**를 누르세요. |
+| 모든 사람에게 연 채널에 `Closed: …` 또는 `Switched itself off: …`가 표시됨 | `Closed` 뒤에 빠진 것(내 사용자 ID, Amika의 두뇌, 답을 검사하는 쪽)이 적혀 있습니다. 그것을 고치면 채널이 열립니다. `Switched itself off`이면 `logs\messengers.log`를 읽은 뒤 옆의 **Switch back on**을 누르세요. 자세한 내용은 [docs/MESSENGERS.md](docs/MESSENGERS.md#if-something-goes-wrong)에 있습니다. |
 
 각 구성 요소는 `logs\`에 로그를 기록합니다. 그 밖의 문제는 `envs\brain\Scripts\python.exe launch.py --diagnose`로
 진단하세요. 시작 점검, 각 로그의 끝부분, 키를 제외한 설정, 버전, 디스크·VRAM 여유 공간을 담은 ZIP 하나를 `logs\`에
 생성합니다. [Discord](https://discord.gg/mekahime)나 [GitHub 이슈](https://github.com/zeekk0/OpenAmika/issues)에
-문의할 때 첨부하세요. ZIP에는 Amika가 들은 말과 한 말, 사람들이 Amika에게 보낸 메시지가 빠지지만, 로그에는 여전히
+문의할 때 첨부하세요. ZIP에는 Amika가 들은 말과 한 말, 사람들이 Amika에게 보낸 메시지, Discord와 Telegram에서
+보낸 사람이 누구인지, 그리고 never-say 목록의 네 글자 이상 항목이 빠지지만, 로그에는 여전히
 이름·장소·폴더 같은 개인 정보가 남을 수 있습니다. 공개적으로 올리기 전에 내용을 확인하거나 비공개로 보내세요.
 AI 코딩 에이전트를 사용한다면 [README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md)를 알려주세요.
 
@@ -360,7 +384,11 @@ AI 코딩 에이전트를 사용한다면 [README_IF_YOU_ARE_AI_AGENT.md](README
   Zigbee 플러그가 없다면 건너뛰세요. Tools 화면에서 [IoT 안전 고지](docs/IOT_DISCLAIMER.md)를 읽고 동의하기 전까지
   꺼져 있습니다. 언어 모델은 실수할 수 있으므로 히터·잠금장치·밸브 등 위험한 장치를 연결하지 마세요.
 - **메신저:** Discord나 Telegram에서 텍스트로 대화할 수 있습니다. [docs/MESSENGERS.md](docs/MESSENGERS.md)를 참고하세요.
-  Discord 봇은 자신의 서버에서 실행하며, DM을 보내기 전에 사용자와 봇이 같은 서버에 있어야 합니다.
+  Discord 봇은 자신의 서버에서 실행하며, DM을 보내기 전에 사용자와 봇이 같은 서버에 있어야 합니다. 설정은
+  Setup → Text her에서 합니다. Discord에서는 서버 채널을 듣게 하거나, 스스로 대화에 끼어들게 하거나, 모든 사람에게 연
+  채널에서 누구에게나 답하게 할 수도 있습니다. 모두 직접 켜기 전까지 꺼져 있습니다. Discord에는 discord.py가 필요하며,
+  설치 프로그램이 설치하고 없어지면 `Update_OpenAmika.bat`(Linux: `./update_openamika.sh`)가 다시 설치합니다.
+  Telegram에서는 목록의 모든 ID를 나로 여기므로 자신의 ID만 넣으세요.
 - **휴대전화:** `Tailscale_Serve_OpenAmika.bat`로 [Tailscale](https://tailscale.com)에 연결된 자신의 기기에서 접속할 수 있습니다
   (https Tailscale Serve입니다. 직접 만든 일반 http 매핑에는 응답하지 않으며, Amika의 포트에는 Tailscale Funnel을
   꺼 두세요. [speech/README.md](speech/README.md) 참고). 그 기기에서는 도우미를 설정·테스트·시작할 수 없습니다(이

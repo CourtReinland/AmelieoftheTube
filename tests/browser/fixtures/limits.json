@@ -1,0 +1,21 @@
+{
+  "listen": {"continue_window_s": [0, 3600, 180], "context_messages": [0, 50, 8], "context_max_age_s": [60, 86400, 1800],
+             "nicknames": 20},
+  "chime": {"eagerness": [0, 1, 0.5], "cooldown_s": [0, 86400, 900], "per_hour": [0, 60, 2], "asks_per_hour": [0, 600, 20],
+            "advisor_timeout_s": [0.1, 30, {"never": 2, "brain": 8, "decide": 2}], "toward": [-1, 1], "people": 50,
+            "advisors": ["never", "brain", "decide"]},
+  "post_check": {"caution": [0, 1, 0.7], "advisor_timeout_s": [0.1, 30, {"never": 2, "brain": 8, "decide": 2}],
+                 "advisors": ["never", "brain", "decide"], "default_advisor": "brain"},
+  "never_say": {"entries": 100, "min_chars": 3, "min_chars_cjk": 2},
+  "public": {"budget": {"per_hour": [1, 1200, 40], "per_day": [1, 10000, 200]}, "owner_name": ["never", "display"]},
+  "place": {"max_chars": [50, 2000, 600], "max_wait_s": [5, 3600, 120], "continue_window_s": [0, 3600, 0],
+            "per_person": {"turns": [1, 100, 2], "window_s": [1, 86400, 60]}, "bot_turns": [1, 100, 3],
+            "budget": {"per_hour": [1, 600, 20], "per_day": [1, 5000, 100]},
+            "trip": {"held": [0, 100, 2], "window_s": [10, 86400, 600], "quiet_s": [60, 86400, 1800], "accounts": [2, 50, 3],
+                     "sends": [5, 1000, 40], "sends_window_s": [10, 3600, 60]},
+            "flags": {"allowlist": {"name_wake": true, "reply_to": false},
+                      "humans": {"name_wake": false, "reply_to": true, "chime.enabled": false, "post_check.enabled": true,
+                                 "trip.enabled": true, "answer_bots": false, "remember": false, "unchecked": false}}},
+  "places": 200,
+  "servers": 50
+}

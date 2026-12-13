@@ -134,6 +134,10 @@ giữ nguyên tên, thành phố và các chỉnh sửa của bạn), rồi ch�
 | Khi dùng Ollama, cô ấy không còn giống chính mình, quên mọi thứ, hoặc câu trả lời bị hỏng | Mô hình quá nhỏ. Hãy dùng mô hình từ 27B trở lên (70B trở lên để có trải nghiệm đầy đủ), hoặc quay lại OpenRouter: Setup → Brain → OpenRouter → "Switch back to the OpenRouter preset". |
 | Khi dùng Ollama, cô ấy trả lời rất chậm | Nếu `ollama ps` hiển thị tỉ lệ CPU/GPU thay vì `100% GPU`, nghĩa là mô hình không vừa trong bộ nhớ video cùng với cô ấy. Với `100% GPU`, việc trả lời chậm sau khi bạn ngắt lời cô ấy, hoặc trong lúc cô ấy lưu trí nhớ hay suy ngẫm, là bình thường đối với mô hình cục bộ. Xem [Mô hình ngôn ngữ nào?](#mô-hình-ngôn-ngữ-nào). |
 | Thẻ của một trợ lý trên trang Tools bị đỏ, hoặc cô ấy nói không kết nối được tới Hermes hay nanoMuse | Chạy `envs\brain\Scripts\python.exe launch.py --check` và xem các dòng `agent` và `hermes key`; ý nghĩa và cách sửa của từng thông báo đều có trong [docs/TOOLS.md](docs/TOOLS.md#when-it-does-not-work). |
+| Trên Discord cô ấy coi bạn như khách, hoặc Setup → Text her hiện `She cannot tell which listed account is you` | Nhập ID của chính bạn vào **Your own Discord user id** (Discord: Cài đặt người dùng → Nâng cao → Chế độ nhà phát triển, rồi nhấp chuột phải vào tên bạn → Sao chép ID người dùng) và nhấn **Save & connect**. |
+| Setup → Text her hiện `discord.py is missing: stop OpenAmika and run Update_OpenAmika.bat.` (Linux: `… run ./update_openamika.sh.`) | Làm đúng như vậy. Hoặc, khi cô ấy đã dừng: `envs\speech\Scripts\python.exe -m pip install -r messengers\requirements.txt` (Linux: `envs/speech/bin/python -m pip install -r messengers/requirements.txt`). |
+| `Discord has not granted the Message Content Intent, so she hears @mentions only.` | Discord Developer Portal → ứng dụng của bạn → Bot → Privileged Gateway Intents → Message Content Intent → Save Changes, rồi nhấn **Reconnect** trên thẻ. |
+| Một kênh mở cho mọi người hiện `Closed: …` hoặc `Switched itself off: …` | Sau `Closed` là thứ còn thiếu (ID người dùng của bạn, bộ não của cô ấy, thứ kiểm tra câu trả lời của cô ấy): sửa nó thì kênh sẽ mở. `Switched itself off`: đọc `logs\messengers.log`, rồi nhấn **Switch back on** bên cạnh. Xem thêm trong [docs/MESSENGERS.md](docs/MESSENGERS.md#if-something-goes-wrong). |
 
 **Những gì thay đổi khi bạn cập nhật.** Các trang của cô ấy trả lời tại `localhost` và `127.0.0.1` trên PC này, và
 qua Tailscale thông qua Tailscale Serve chạy https, như cách `Tailscale_Serve_OpenAmika.bat` thiết lập (ánh xạ tạo bằng
@@ -142,13 +146,18 @@ vào `OPENAMIKA_ALLOWED_HOSTS` ([speech/README.md](speech/README.md) có hướn
 dịch vụ Discord và Telegram của cô ấy (cổng 5215) phải gửi kèm header `X-Build-F-Action: messengers` và phần thân
 JSON, nếu không sẽ nhận về `403` hoặc `415` ([docs/MESSENGERS.md](docs/MESSENGERS.md)). Trang Tools hiển thị key của
 các trợ lý dưới dạng `__OPENAMIKA_KEEP_SECRET__` (lưu lại vẫn giữ nguyên key), và tệp zip chẩn đoán bỏ đi những gì cô
-ấy nghe và nói.
+ấy nghe và nói. Với Discord, bản cập nhật cài discord.py; nếu danh sách cho phép có từ hai tài khoản trở lên, hãy nhập
+ID của chính bạn vào Setup → Text her → **Your own Discord user id**, nếu không cô ấy không biết tài khoản nào là bạn.
+Nghe các kênh trong server, tự tham gia trò chuyện và các kênh mở cho mọi người là tính năng mới, đều tắt cho đến khi
+bạn bật ([docs/MESSENGERS.md](docs/MESSENGERS.md)). Setup → You & Amika → "Skip what she just said" là cài đặt mới và
+mặc định bật; khi tắt, cô ấy chỉ bỏ đi câu nói nhanh bị lặp lại y nguyên, như trước đây.
 
 Mỗi thành phần đều ghi log vào `logs\`. Với bất kỳ vấn đề nào khác, hãy chạy
 `envs\brain\Scripts\python.exe launch.py --diagnose`: lệnh này tạo một tệp zip trong `logs\` (kết quả kiểm tra khi khởi
 động, phần cuối của mỗi log, cài đặt đã bỏ key, phiên bản, dung lượng đĩa trống và bộ nhớ GPU). Hãy đính kèm nó khi hỏi
 trên [Discord](https://discord.gg/mekahime) hoặc mở một [issue](https://github.com/zeekk0/OpenAmika/issues). Tệp zip
-bỏ đi những gì cô ấy nghe, những gì cô ấy nói và những gì người khác nhắn cho cô ấy, nhưng log vẫn có thể chứa thông
+bỏ đi những gì cô ấy nghe, những gì cô ấy nói, những gì người khác nhắn cho cô ấy, ai là người nhắn trên Discord hay
+Telegram, và các mục từ bốn ký tự trở lên trong danh sách never-say của bạn, nhưng log vẫn có thể chứa thông
 tin cá nhân (tên, địa điểm, thư mục): hãy đọc lại trước khi đăng công khai, hoặc gửi riêng. Bạn đang dùng AI coding
 agent? Hãy trỏ nó tới
 [README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md).
@@ -166,7 +175,19 @@ agent? Hãy trỏ nó tới
   tắt cho đến khi bạn đọc và chấp nhận tuyên bố an toàn IoT ([docs/IOT_DISCLAIMER.md](docs/IOT_DISCLAIMER.md)) trên
   trang Tools. Cô ấy chạy trên các mô hình ngôn ngữ và có thể mắc sai lầm: đừng bao giờ kết nối máy sưởi, khóa cửa,
   van nước hay bất cứ thứ gì có thể gây hại.
-- **Nhắn tin cho cô ấy** qua Discord hoặc Telegram ([docs/MESSENGERS.md](docs/MESSENGERS.md)).
+- **Nhắn tin cho cô ấy** qua Discord hoặc Telegram ([docs/MESSENGERS.md](docs/MESSENGERS.md)), cài đặt trong
+  Setup → Text her. Chỉ những user ID bạn cho phép mới nhắn được cho cô ấy; trên Telegram cô ấy coi mọi ID trong danh
+  sách là bạn, nên chỉ ghi ID của chính bạn. Trên Discord, cô ấy còn có thể nghe các kênh trong server, tự tham gia trò
+  chuyện, hoặc trả lời mọi người trong một kênh bạn mở cho tất cả; tất cả đều tắt cho đến khi bạn bật. Mỗi tin nhắn cô
+  ấy trả lời được gửi tới mô hình ngôn ngữ của cô ấy như lời của bạn, trên Discord còn kèm tên hiển thị và handle của
+  người gửi (trừ tin nhắn riêng mà cô ấy coi là của bạn, và tin nhắn của chính bạn trong kênh mở cho mọi người); khi bật
+  tự tham gia trò chuyện mà mô hình của cô ấy chạy trên đám mây, vài dòng gần nhất của kênh (kèm tên và handle) được gửi
+  tới nhà cung cấp đó mỗi lần hỏi. Trong kênh mở cho mọi người, mỗi câu trả lời đều tính vào tài khoản mô hình của bạn,
+  và những lượt đó không thấy các cuộc trò chuyện khác giữa bạn và cô ấy, ký ức của cô ấy về bạn, tên và thành phố của
+  bạn, đồng hồ của cô ấy, cũng không dùng được các trợ lý của cô ấy. Hãy đọc
+  [docs/MESSENGERS.md](docs/MESSENGERS.md#before-a-public-place-is-switched-on) trước khi mở một kênh như vậy. Discord
+  cần discord.py: trình cài đặt cài nó, và `Update_OpenAmika.bat` (Linux: `./update_openamika.sh`) cài lại khi nó bị
+  thiếu.
 - **Điện thoại của bạn**: `Tailscale_Serve_OpenAmika.bat` giúp bạn truy cập cô ấy trên các thiết bị của mình qua
   [Tailscale](https://tailscale.com) (Tailscale Serve chạy https; ánh xạ http thường do bạn tự tạo sẽ không được trả
   lời, và hãy để Tailscale Funnel tắt cho cổng của cô ấy, xem [speech/README.md](speech/README.md)). Từ một thiết bị

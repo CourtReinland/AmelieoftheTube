@@ -1,6 +1,17 @@
 {
-  "_readme": "Copy to config/messengers.json (git-ignored) or fill it in on the Setup page → Text her. A bot answers only the user ids listed under allowed_users; everyone else is told their id so you can add it. Discord: Developer Portal → New Application → Bot → Reset Token; invite it with the `bot` scope (no permissions are needed for DMs; add Send Messages to use it in a server, where it answers when @mentioned). Telegram: @BotFather → /newbot → the token; send the bot /id to learn your id.",
-  "discord": { "enabled": false, "token": "", "allowed_users": [] },
+  "_readme": "Fill this in on the Setup page → Text her, which sets every key below and saves it as config/messengers.json (git-ignored; a copy of this file works too). A bot answers only the user ids listed under allowed_users, and, in a Discord channel you open to everyone, anyone there; everyone else is told their id so you can add it. discord.owner is your own Discord user id: she takes that account for you and anyone else on the list for a guest (left empty, she takes the only person on the list, if there is just one). Discord: Developer Portal → New Application → Bot → Reset Token; invite it with the `bot` scope (no permissions are needed for DMs; add Send Messages to use it in a server, where it answers when @mentioned, and View Channels and Read Message History for listening). discord.listen lets her take part in server channels (it needs the Message Content Intent): chime is joining in without being asked, post_check reads her answers before they are posted in a channel open to everyone. Their advisor is never, brain (her own model; advisor_model picks one, empty is her quick model) or decide (a decision server of your own at advisor_url; another computer's address also needs advisor_remote: true). advisor_timeout_s, left out here, is 8 seconds for brain and 2 for decide. A channel is open to everyone only while public_enabled is true and its entry in places says \"hear\": \"humans\", and only while she knows which account is yours, her brain keeps audiences apart and her answers there are checked (or the channel says \"unchecked\": true); nothing in this file opens one, and docs/MESSENGERS.md says what to know first. never_say: one entry per line on the Setup page; it is kept here in the clear and never shown back. Telegram: @BotFather → /newbot → the token; send the bot /id to learn your id, and list only yourself: she takes every id there for you. sfx_emoji: a sigh or a laugh in her reply arrives as an emoji. docs/MESSENGERS.md describes every key, a channel's own rules in places among them.",
+  "discord": { "enabled": false, "token": "", "owner": "", "allowed_users": [],
+               "listen": { "enabled": false, "nicknames": [], "continue_window_s": 180, "context_messages": 8,
+                           "context_max_age_s": 1800,
+                           "chime": { "enabled": false, "advisor": "never", "advisor_model": "", "advisor_url": "",
+                                      "advisor_remote": false, "eagerness": 0.5, "eagerness_toward": {},
+                                      "cooldown_s": 900, "per_hour": 2, "asks_per_hour": 20 },
+                           "post_check": { "advisor": "brain", "advisor_model": "", "advisor_url": "",
+                                           "advisor_remote": false, "caution": 0.7 },
+                           "public_enabled": false, "public_owner_name": "never",
+                           "public_budget": { "per_hour": 40, "per_day": 200 },
+                           "never_say": [], "places": {}, "servers": {} } },
   "telegram": { "enabled": false, "token": "", "allowed_users": [] },
+  "sfx_emoji": false,
   "state": { "last_chat": null }
 }

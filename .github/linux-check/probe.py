@@ -15,6 +15,9 @@ does not, and prints why either way.
     probe.py leftovers <folder>                        no process runs from that folder
     probe.py listening <port>…                         none of them is listened on
     probe.py json <file> <key>=<value>…                a JSON answer has those values (a.b for nested keys)
+    probe.py has <file> <key> <item>                   a JSON answer's list at that key holds that item
+    probe.py absent <preflight.json> <row>             the pre-flight report has no row of that name
+    probe.py mode <file> <octal>                       that file's permission bits (600: her user only)
     probe.py embedding <file> <dims>                   the embedder's answer: one vector of that many finite numbers
     probe.py assets <page.html>…                       every /ui/ script and stylesheet the pages load, and a font
     probe.py wav <file>                                one second of quiet, 16 kHz mono
@@ -163,6 +166,17 @@ def port_row(path, row, pid):
     c = next((c for c in load(path).get('checks', []) if c['name'] == row), None)
     say(f'{row}: {c and c["level"]} {c and c["detail"]}')
     return 0 if c and c['level'] == 'err' and f'in use by pid {pid} ' in c['detail'] else 1
+
+
+def absent(path, row):
+    """A row the report must not have: launch.py --check with Discord on warns in "speech_python discord.py" when
+    envs/speech has no discord.py."""
+    c = next((c for c in load(path).get('checks', []) if c['name'] == row), None)
+    if c is not None:
+        say(f'NOT AS EXPECTED: [{c["level"]}] {row}: {c["detail"]}')
+        return 1
+    say(f'no "{row}" row')
+    return 0
 
 
 def hold(port, ready):
@@ -321,6 +335,27 @@ def json_has(path, *pairs):
     say(f'{Path(path).name}: ' + (text if len(text) < 400 else text[:400] + '…'))
     if bad:
         say('NOT AS EXPECTED: ' + '; '.join(bad))
+        return 1
+    return 0
+
+
+def has(path, key, item):
+    """A list in a JSON answer holds an item: her brain's health lists "origin" in its features (the messengers
+    service opens a channel to everyone only with a brain that keeps audiences apart)."""
+    got = dig(load(path), key)
+    say(f'{Path(path).name}: {key} is {json.dumps(got, ensure_ascii=False)}')
+    if not isinstance(got, list) or item not in got:
+        say(f'NOT AS EXPECTED: {key} does not hold {item!r}')
+        return 1
+    return 0
+
+
+def mode(path, want):
+    """A file's permission bits: config/messengers.json, which holds the bots' tokens, is 600 (her user only)."""
+    got = stat.S_IMODE(Path(path).stat().st_mode)
+    say(f'{Path(path).name}: mode {got:o}')
+    if got != int(want, 8):
+        say(f'NOT AS EXPECTED: mode {got:o}, not {want}')
         return 1
     return 0
 
@@ -1018,7 +1053,7 @@ def scrub(folder):
 COMMANDS = {'settings': settings, 'preflight': preflight, 'port-row': port_row, 'hold': hold, 'wait-log': wait_log,
             'instance': lambda folder, launcher, *names: instance(folder, launcher, names), 'pids': pids,
             'gone': gone, 'pgid': pgid, 'leftovers': leftovers, 'listening': listening, 'json': json_has,
-            'embedding': embedding, 'assets': assets, 'wav': wav, 'asr': asr, 'set-json': set_json, 'backup': backup,
+            'has': has, 'absent': absent, 'mode': mode, 'embedding': embedding, 'assets': assets, 'wav': wav, 'asr': asr, 'set-json': set_json, 'backup': backup,
             'terminal': terminal, 'tty': tty, 'dashboard': dashboard, 'versions': versions, 'base': base,
             'scrub': scrub, 'scripts-python': scripts_python, 'wait-up': wait_up, 'licensed': licensed,
             'stage': stage, 'wav-info': wav_info, 'said': said, 'heard': heard, 'outgoing': outgoing}

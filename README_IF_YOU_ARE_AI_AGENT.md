@@ -25,7 +25,8 @@ ever disagree, the code wins, and you should fix this file in the same change.
    child- or pet-safety equipment or anything that can cause harm. The person accepts the statement in the dialog on
    the Tools page (§8).
 4. **Secrets stay where they are.** `brain/.env` (OpenRouter and other API keys), `config/messengers.json` (bot
-   tokens), `config/tools.json` (agent keys), `HF_TOKEN`, and the helpers' own files (Hermes's home
+   tokens, and `discord.listen.never_say`: the person's name, handles, city and street, which the Setup page never
+   shows back; never print it), `config/tools.json` (agent keys), `HF_TOKEN`, and the helpers' own files (Hermes's home
    `%LOCALAPPDATA%\hermes`: `.env`, `auth.json`, memories, sessions; nanoMuse's `Nanomuse\data`: `server_token`,
    `vault.*`, its databases and threads) are the person's. Never print them, never commit them,
    never put a token on a command line that ends up in a log (prefer environment variables). `.gitignore` already
@@ -50,6 +51,12 @@ ever disagree, the code wins, and you should fix this file in the same change.
    matches substrings of test, class and file names, so a test whose name merely contains `live` (`delivery`,
    `lives_in`) would silently never run in CI: keep that word out of test names (`tests/test_ci_filter.py` enforces
    it). Only a test that needs a running stack may carry it, named `test_live_*`; there are none today.
+9. **Who can reach her is the person's decision.** Never add a user id to an allow list, set the person's Discord
+   user id for them, switch on listening in server channels or joining in, open a channel to everyone
+   (`discord.listen.public_enabled`, a place with `"hear": "humans"`, `unchecked`), let other bots talk to her there
+   (`answer_bots`), switch on `remember` for a channel, empty or shorten `never_say`, switch the post check off, or
+   point an advisor address at a host the person did not name (`advisor_remote`). Never ask her to forget a person
+   (Setup → Danger zone → **Forget one person**, `POST /api/build_f/forget`) unless the person names the account.
 
 ## 1. Who Amika is
 
@@ -75,11 +82,26 @@ ever disagree, the code wins, and you should fix this file in the same change.
   gateway sends `"voice": false`) keeps the long form. Her remark on a silence (the idle reflection, `<开口>`) waits
   until her voice has stopped: the stage's `speech_done` starts the clock (`webui._voice_stopped`), never the end of
   her text; `silence_remarks` in `config/build_f.json` (`normal` 30 s, `rare` 90 s, `off`).
+  She is kept from saying a line twice (`brain/po_contract.py`; `repeat_filter` in `config/build_f.json`, Setup →
+  You & Amika → "Skip what she just said", on unless it is `false`): her real reply loses an opening that only
+  rewords her quick line (as similar as `REPEAT_SIMILARITY` 0.75, adding no word of its own and dropping no negation),
+  and a line she starts herself is checked against her last 3 turns that said something (`webui._unrepeated`): it
+  streams once its opening is new, else it is held to its end and posted without the repeat, or not at all, and then
+  she stays quiet until a turn of his company arrives (`webui._idle_held`, cleared by any message of audience
+  `owner`: the person, a friend in his server's channel, any DM while no owner is known, Telegram). With the filter
+  off only her quick line said again word for word is cut, as before. A reply in labelled sections (`Speech:`,
+  `说的话：`) or as JSON is read in contract shape either way (`po_contract.extract_deep`: the sections through
+  `section_label`, the JSON through `normalize_deep_raw`); `scripts/scan_repeats.py` shows what the rules change in a
+  copy of her history.
 
 - **Her day**: `brain/scenes.json` → `deep.daily_context` holds, per time slot of a weekday and a weekend, five
   possibilities; the brain picks one per day and slot, seeded by the date. `deep.current_scene` is where she is when
   the person talks to her on the stage; `deep.text_scene` is where she is when a message arrives from Discord or
-  Telegram. `surface.context` is the surface tier's one-page summary.
+  Telegram. `surface.context` is the surface tier's one-page summary. A Discord turn carries an `origin` (who wrote
+  it, by account id, and its audience: `brain/f_origin.py`, [brain/PROTOCOL.md](brain/PROTOCOL.md)). A turn outside
+  the person's company (a channel open to everyone, a guest's DM, a companion bot in a server channel) sees only its
+  own audience's history and memories, gets no tools block, no clock and no daily context (`webui.ROOM_SCENE`), and
+  her persona fills `{user_name}` and `{city}` with 他 and 这座城市 there (`ROOM_USER_NAME`, `ROOM_CITY`).
 - **Identity tokens**: `{user_name}` and `{city}` anywhere in the templates and scenes are filled from
   `config/build_f.json` (`user_name`, `city`; also `persona_name`, `timezone` = her clock, `onboarded`). The first-run
   wizard on the Use page writes them. The shipped values are neutral (`"User"`, `""`, `false`); a test enforces it.
@@ -101,6 +123,8 @@ ever disagree, the code wins, and you should fix this file in the same change.
   holds edits made on Setup → Voice); the browser and the avatar always get the V2 key, so face and voice agree.
 - **Sound effects**: nine closed names (`Laugh`, `Can_t_help_laughing`, `Soft_hmph`, `Sigh`, `Deep_breath`, `Yawn`,
   `Sniff`, `Light_cough`, `Throat_clear`) written `【Sigh】`. No SFX audio ships; the tags are parsed and stripped.
+  With `sfx_emoji` (`config/messengers.json`, Setup → Text her → "Her sounds as emoji") seven of them arrive as an
+  emoji in a Discord or Telegram message (`messengers/core.py` `SFX_EMOJI`).
 - **Her body**: `avatar/models/Amika/AmikaV4.model3.json` (Cubism) with 142 motions and 25 expressions;
   `avatar/models/Amika/banks.json` maps each of the 69 keys to expressions and motions (Setup → Avatar edits it);
   keys without an entry use motions named after them (`casual_happy.motion3.json`, `casual_happy.2.motion3.json`).
@@ -123,7 +147,7 @@ everything this launcher started. Every process binds 127.0.0.1.
 | brain | `brain/webui.py` (Flask-SocketIO) | `envs/brain` (no torch) | 5202 (`brain_port`) | `GET /api/evo/health` | OpenRouter / Alibaba Model Studio / Ollama (LLM roles), the embedder (`POST /embed`), MCP servers (tools) |
 | embedder | `brain/embed_server.py` | `envs/embed` (torch 2.10.0, sentence-transformers) | 8011 (`embedder.port`) | `GET /health` | – (BAAI/bge-m3, cut to 768 dims) |
 | vision (her eyes) | `vision/vlm_service.py` | `envs/vision` (torch 2.10.0 + torchvision 0.25.0, transformers) | 8014 (`vision.port`) | `GET /api/health` | speech (`ws://127.0.0.1:53000/ws/vlm_feed`); only when `vision.enabled` |
-| messengers | `messengers/service.py` | `envs/speech` | 5215 (`messengers_port`) | `GET /health` | the brain (Socket.IO), Discord / Telegram |
+| messengers | `messengers/service.py` | `envs/speech` (with discord.py) | 5215 (`messengers_port`) | `GET /health` | the brain (Socket.IO; `GET /api/evo/health` for its `features`; `POST /api/build_f/advise` for the `brain` advisor), Discord / Telegram, a decision server of the person's own when an advisor is `decide` |
 | pet window (optional, Windows and Linux: `launch.py --pet`, or the Use page's **Desktop pet** button) | `pet.py` (pywebview: Microsoft Edge WebView2 on Windows, Qt6 WebEngine on Linux) | `envs/brain` + `brain/requirements-pet.txt` | – | its process (`logs/pet.log`) | speech (`/use?pet=1`, `WS /ws/dialog`), §8.2 |
 | her voice server | `vendor/tts-engine/main.py` (aiohttp + Socket.IO, GPT-SoVITS v2ProPlus) | `vendor/tts-engine/.venv` (torch 2.9.1, CUDA 12.8) | 8002 (`tts_url`, `services.tts`) | `GET /ping` (`503 loading` for ~20 s, then `ok`) | – |
 | Ollama (optional) | – | – | 11434 (`local_model_url`, Setup → Brain) | – | – |
@@ -186,6 +210,8 @@ and the interactive map at `/flow`. Socket protocol: [brain/PROTOCOL.md](brain/P
 | `brain/f_reset.py` | wipe her memory / reset everything (with backups): one short wait (`wait_s`), `force`, the busy reasons in words; `wipe_offline` for `launch.py --wipe-memory` while she is not running |
 | `brain/f_tools.py`, `brain/iot_disclaimer.py` | the tools layer (MCP client, capability block, post-speech clerk, agent jobs, agent health and autostart); the IoT safety statement rules |
 | `brain/f_local.py` | what the brain answers: a request from a loopback address with a `Host` of `localhost`, `127.0.0.1` or `[::1]`, no `Origin` header and none of the headers a browser adds (`Sec-Fetch-*`, `Sec-Purpose`, `Purpose`; only `GET /` typed into a browser passes, and is redirected to her page): her own programs on this PC, not web pages. Else 400, on every route and on Socket.IO (it wraps webui's app, which serves Socket.IO over WebSocket only) |
+| `brain/f_origin.py` | who said a turn and who may later be shown it (the `origin` of a `message`, not the HTTP header): the person's company, a guest's DM, a bot's room, a channel open to everyone; what each audience sees in its history and recall, what is archived (`remembered`), how a speaker is labelled; a turn outside his company gets no tools |
+| `brain/f_advise.py` | `POST /api/build_f/advise`: the messengers' `brain` advisor, one yes-or-no question to her surface model answered as a number from 0 to 1, metered, at most `advise_per_hour` an hour |
 | `brain/embed_server.py` | local embedder (bge-m3 → 768 dims); `--check`, `--download` |
 | `brain/po_contract.py` = `speech/po_contract.py` | the shared output contract: emotion keys, SFX, parsing, template self-check |
 | `brain/表层.txt`, `例子.txt`, `思考.txt`, `scenes.json` (+ `brain/defaults/`) | her persona (§1) |
@@ -195,13 +221,14 @@ and the interactive map at `/flow`. Socket protocol: [brain/PROTOCOL.md](brain/P
 | `speech/model.py`, `speech/utils/` | SenseVoice model code (FunAudioLLM, MIT); `speech/models/` holds the weights (not in git) |
 | `vendor/tts-engine/main.py` | her voice server (MIT, derived from the OpenSakura voice server); everything else in that folder is built by `setup_tts.py` |
 | `vision/vlm_service.py` | her eyes: a small local VLM describing the camera feed; `--check`, `--download` |
-| `messengers/service.py`, `core.py` | "Text her" on Discord / Telegram (`config/messengers.json`) |
+| `messengers/service.py`, `core.py`, `advisors.py` | "Text her" on Discord / Telegram (`config/messengers.json`, §8.3): the bots, her turns one at a time, the HTTP API (`service.py`); the settings and their save, her notes for a turn, listening, channels and their rules, never say, budgets, the launcher's light (`core.py`); the joining-in and post-check advisors, `brain` and `decide` (`advisors.py`) |
+| `scripts/eval_chime_advisor.py`, `eval_post_check.py`, `eval_addressed.py`, `scan_repeats.py` | measure an advisor against the labelled cases in `tests/fixtures/` (`--advisor brain` asks her running brain), whether her quick line answers a message addressed to her in a public channel (any OpenAI-compatible server), and what the repeat rules change in a copy of her history (read only) |
 | `ui/` | the pages: `use.*` (stage, power, mic, telemetry, first-run wizard), `setup.*`, `tools.*`, `about.*`; `common.js` (nav, the health light), `live2d-engine.js` (Live2D playback, lipsync), `vendor/` (PixiJS, pixi-live2d-display, Live2D Cubism Core), `fonts/` (the pages' fonts, each family with its `OFL.txt`: Fraunces, Rajdhani, Plus Jakarta Sans, and of Noto Serif JP only the 30 files of 124 that hold what the pages set in it; no page loads a font from another site: `tests/test_ui_fonts.py`) |
 | `avatar/models/` | Live2D models, one folder each (`Amika/` and the paper doll `Host/` from `setup_tts.py`); `avatar/retarget_motions.py` reuses motions on another model |
 | `servers/openamika-agents`, `servers/openamika-iot` | first-party MCP servers: task agents (Hermes Agent, nanoMuse: `adapters/hermes.py`, `adapters/nanomuse.py`) and the Zigbee smart home |
 | `IoT/` | Windows setup for the smart home (CP210x driver, mosquitto, a zigbee2mqtt serial patch) |
 | `config/` | non-secret settings: `build_f.json` (identity, her clock, memory budgets), `llm_roles.json`, `openrouter_models.json`, `alibaba_models.json`, `pricing.json`, `word_replace.json` (STT fixes, TTS pronunciations), `tools.example.json`, `messengers.example.json` |
-| `docs/` | `ARCHITECTURE.md`, `PERSONALITY.md`, `TTS.md`, `AVATAR.md`, `TOOLS.md`, `MESSENGERS.md`, `IOT_DISCLAIMER.md` |
+| `docs/` | `ARCHITECTURE.md`, `PERSONALITY.md`, `TTS.md`, `AVATAR.md`, `TOOLS.md`, `MESSENGERS.md`, `IOT_DISCLAIMER.md`, `LOCAL_24GB.md`, `PET_TRANSPARENCY_TESTING.md`; `measurements/` (a contributor's measurements of the Discord advisors, labelled as that contributor's own) |
 | `tests/` | the offline suite (§10); `test_shipped_copies.py` (rule 7), `test_ci_filter.py` (rule 8) |
 | runtime, git-ignored | `envs/` (environments), `logs/` (`<name>.log` per process, `launcher.log`, `preflight.json`, `instance.json`), `memory_f/` (evidence store, usage ledger, backups), `brain/memories/` (transcript) |
 
@@ -738,7 +765,9 @@ range Windows reserved reads `reserved by Windows`) (or, while she runs, `OK bra
 5202 held by this OpenAmika (running)`), `-- TTS (voice)  not running — will be started
 (vendor\tts-engine\.venv\Scripts\python.exe)`, `OK her voice  MekaHime_Amika · 69/69 emotion clips`,
 `OK Live2D model  Amika (AmikaV4.model3.json, 142 motions)`, `OK paper doll  Host · 64 motions — shown beside her
-while a task agent is switched on (Tools page)`, `OK brain_python imports  all importable`,
+while a task agent is switched on (Tools page)`, `OK brain_python imports  all importable` (while Discord is on with
+a token in `config/messengers.json`, speech_python's row asks for discord.py too, and a missing one is a row of its
+own, `-- speech_python discord.py  not installed, so Discord stays off: …`),
 `OK embedder check  embed_server check: torch …`, `OK vision check  vision check: all importable (…)`, then a count
 line, `her page: http://localhost:<chat_port>`, and `result: ready` (exit 0) or `result: fix the !! lines above (--
 lines are informational)` (exit 1). A port of hers that Windows refuses with WinError 10013 (an excluded range of
@@ -792,19 +821,23 @@ the model of each role, the models Ollama has loaded) and `README.txt`. `brain/.
 value the install holds (`brain/.env`, the bot tokens, the helpers' keys, `HF_TOKEN`) and anything shaped like a key or
 a bearer token is replaced by `<removed>` everywhere in it (`known_secrets`, `redact`): a value saved with its scheme
 (`Bearer …`, `Basic …`) or with spaces around it is also cut without them, and each value also in its
-percent-encoded form (a Telegram token's `:` as `%3A` or `%3a`). Without `settings.json` it still writes the zip
-(logs and versions). The log lines that carry what she heard, what she said or what people wrote her (the gateway's partials,
-commits, sentences and `[lang]` lines; a Discord or Telegram message and its sender; the voice server's sentence, and
-the voice model's output under `synthesis failed`) keep their time, service and event but not the words or the sender,
-in `logs/` and in `preflight-last-start.json` alike (launch.py `WORDS_IN_LOGS`, `SENDER_IN_LOGS`, `words_left_out`,
-`log_for_zip`, `without_words`). A sender's name is taken up to the last mark that follows it within 200 characters
-(`: ` before an error, `) is not reachable: `, ` → her: `), since a sender picks the name and it can hold that mark,
-and on over each further mark a second reading could reach (`name_end`: the start report is read twice); an error
-written after the name that holds `: ` keeps only what follows its last one. A new log line that writes such words
-needs a pattern there:
+percent-encoded form (a Telegram token's `:` as `%3A` or `%3a`). The never-say entries of `config/messengers.json`
+of four characters or more are cut the same way, as written (`never_say_entries`: a log line can quote one in what
+someone wrote; a shorter one would cut pieces out of every other line). Without `settings.json` it still writes the zip
+(logs and versions). The log lines that carry what she heard, what she said or what people wrote her (the gateway's
+partials, commits, sentences and `[lang]` lines; a Discord or Telegram message, its sender and its channel, and every
+other messengers line with a person's handle or name, a channel's name or text in it; the voice server's sentence,
+and the voice model's output under `synthesis failed`) keep their time, service and event but not the words, the
+sender or the channel's name, in `logs/` and in `preflight-last-start.json` alike (launch.py `WORDS_IN_LOGS`,
+`SENDER_IN_LOGS`, `CHANNEL_IN_LOGS`, `words_left_out`, `log_for_zip`, `without_words`). A sender's name is taken up
+to the last mark that follows it within 200 characters (`: ` before an error, `) is not reachable: `, ` → her: `),
+since a sender picks the name and it can hold that mark, and on over each further mark a second reading could reach
+(`name_end`: the start report is read twice); an error written after the name that holds `: ` keeps only what
+follows its last one. A new log line that writes such words needs a pattern there:
 `tests/test_launch_diagnose_words.py` fails until it has one, when the line writes them with `repr()` or under a name
-those tests follow. An exception's text, a helper agent's own log and a voice server started with `--verbose` are not
-covered, so `README.txt` says to read the zip before posting it publicly.
+those tests follow; it writes every log call of `messengers/*.py` with sample values and fails on a call it has no
+sample for and on a line that keeps a sample. An exception's text, a helper agent's own log and a voice server
+started with `--verbose` are not covered, so `README.txt` says to read the zip before posting it publicly.
 `--wipe-memory` goes through the running gateway (`POST /api/build_f/wipe` with `Origin` set to it, so the
 stage is disconnected like a wipe from the page), else the brain; it waits up to 12 s for her to finish and exits 2
 with the busy reasons (then `--force`), 0 when wiped, 1 on failure. With no brain running it does the same
@@ -837,8 +870,11 @@ migrate_embeddings.py first`), with nothing written.
   (the README's apt line, Python 3.12), a fresh Ubuntu 26.04 (the README's apt line and uv's Python 3.11 from uv's
   own installer, with the system's newer `python3` on PATH) and a fresh Arch Linux (uv's Python 3.11), each in a
   container on GitHub's Ubuntu runner, which has no GPU, with no compiler: both setups with `--cpu` (and `sh
-  ./scripts/setup_linux.sh --check`), a start, her brain, ears, memory and messengers answering their health checks,
-  her pages, a second start, a stop, Ctrl+C, a start in a terminal of its own and that terminal closing (SIGHUP), an
+  ./scripts/setup_linux.sh --check`), discord.py in `envs/speech` and `launch.py --check` with Discord switched on (a
+  stand-in token, no `speech_python discord.py` row), a start, her brain, ears, memory and messengers answering their
+  health checks, the messengers service's status (its brain linked with `origin` among the brain's features, Discord
+  off with no token) and a save of Text her through the gateway as the Setup page sends it (`config/messengers.json`
+  then 0600), her pages, a second start, a stop, Ctrl+C, a start in a terminal of its own and that terminal closing (SIGHUP), an
   update, and which Python the start, stop and update scripts ran with for themselves (their `bash -x` traces: the
   system's `python3` when there is one, of whatever version, else her brain Python). On Ubuntu 26.04 it also checks
   the README's sentence about that system's Python against what apt offers there. With the workflow's `voice: full`
@@ -955,6 +991,20 @@ adds), the file is left with conflict markers and is not JSON any more.
   without an `Origin` ([brain/PROTOCOL.md](brain/PROTOCOL.md)), and one of the voice server over WebSocket only
   ([vendor/tts-engine/README.md](vendor/tts-engine/README.md)). The Tools page shows the helpers' keys
   as `__OPENAMIKA_KEEP_SECRET__`, and the diagnose zip leaves out what she heard, said and was sent.
+- What a Discord user notices after the update to v1.1.4 (README "What changes when you update",
+  [docs/MESSENGERS.md](docs/MESSENGERS.md) "After updating from v1.1.3"): `envs/speech` gets discord.py
+  (`speech/requirements.txt`; the setup's import check of that environment includes `discord`, so a missing one is
+  installed again; both updates run the setup for real when its `--check` fails, and `update_openamika.sh` also when
+  a requirements file changed in the pull); with two or more people on Discord's allow list and no `discord.owner`, every DM still counts as
+  the person's and channels open to everyone stay closed until the person types their own id on Setup → Text her; a
+  `state.last_chat` saved by v1.1.3 that is a server channel is not used for a line she starts herself until the
+  person writes to her. `config/build_f.json` gains `repeat_filter` and `advise_per_hour` in its static block; a file
+  kept whole after a stash-pop conflict has neither, and both defaults (on, 600) hold without them.
+- **Your own environments** (§5.6): the update (`Update_OpenAmika.bat`, or `./update_openamika.sh` on Linux)
+  installs requirements into `envs\…` only. After it, run `<speech_python> -m pip install -r speech\requirements.txt`
+  (`speech/requirements.txt` on Linux; and the other requirements files in their environments) yourself; without that the messengers service has no discord.py, the card names that Python and its pip line, and
+  `launch.py --check` warns `speech_python discord.py: not installed in <path>, so Discord stays off …` while Discord
+  is on with a token.
 
 ## 6. Configuration
 
@@ -981,15 +1031,40 @@ workspace in `config/alibaba_models.json`), `OPENAI_COMPAT_API_KEY` (§5.4; set 
 
 **`config/`**: `build_f.json` (identity and clock — §1; `memory_budget_chars`, `recent_turns`, `idle_reflection`,
 `silence_remarks` (`normal` | `rare` | `off`: her remark on a silence after 30 s, 90 s or never, counted from the
-moment her voice stops; Setup → You & Amika), `auto_open_from_reflection`, `embedding_provider: "local"`, `embedding_url`, budgets), `llm_roles.json` (`options`,
-`presets`, `selections` for `surface` / `deep` / `reflection` / `memory_write`; Setup → Brain edits it),
-`openrouter_models.json` / `alibaba_models.json` / `pricing.json` (catalogs and prices; Ollama is priced at 0),
-`word_replace.json` (`stt_to_llm` fixes, `llm_to_tts` pronunciations incl. the wizard's `role: user_name` rule and
+moment her voice stops; Setup → You & Amika), `repeat_filter` (`true`; Setup → You & Amika → "Skip what she just
+said", §1), `advise_per_hour` (600, file only: how many questions the brain answers on `POST /api/build_f/advise` in a
+rolling hour, joining in and the post check together, the Setup Test's included; 0 answers none; anything but a whole
+number from 0 to 100000 logs `[advise] advise_per_hour must be a whole number from 0 to 100000 (config/build_f.json):
+600 an hour instead`), `auto_open_from_reflection`, `embedding_provider: "local"`, `embedding_url`, budgets),
+`llm_roles.json` (`options`, `presets`, `selections` for `surface` / `deep` / `reflection` / `memory_write`; Setup →
+Brain edits it), `openrouter_models.json` / `alibaba_models.json` / `pricing.json` (catalogs and prices; Ollama is
+priced at 0), `word_replace.json` (`stt_to_llm` fixes, `llm_to_tts` pronunciations incl. the wizard's
+`role: user_name` rule and
 the shipped chat-abbreviation rules at the end, `tts_keep_caps`: capitalised words her voice should keep spelling),
 `tools.json` (git-ignored; MCP servers, the helpers' URLs, keys and `autostart`, policies, `clerk_role`,
 `iot_disclaimer`; template `tools.example.json`; §8.1),
-`messengers.json` (git-ignored; bot tokens and allow-lists; template `messengers.example.json`), `ollama.json`
+`messengers.json` (git-ignored; written by Setup → Text her; template `messengers.example.json`; below), `ollama.json`
 (git-ignored), `openai_compat.json` (git-ignored; §5.4), `voice_map.json` (git-ignored; voice adapter edits).
+
+**`config/messengers.json`** (§8.3; every key, a channel's own keys under `places` included, with its range and its
+label on the card: [docs/MESSENGERS.md](docs/MESSENGERS.md#every-key-of-configmessengersjson); the service serves
+the ranges and defaults as `limits` in `GET /api/status`):
+
+| key | default | meaning |
+|---|---|---|
+| `discord.enabled`, `token`, `allowed_users`; the same under `telegram` | off, "", [] | the bot, its token (only its last 4 characters shown back), who may text her; on Telegram every allowed id is the person |
+| `discord.owner` | absent | the person's own Discord user id; absent: the only allowed id that is not a bot account, else nobody (every DM is his, as in v1.1.3) |
+| `sfx_emoji` | false | her sound tags as emoji in text messages |
+| `discord.listen.enabled` | false | listening in server channels (needs the Message Content Intent) |
+| `discord.listen.nicknames`, `continue_window_s`, `context_messages`, `context_max_age_s` | [], 180, 8, 1800 | her names; follow-ups; background lines and how long they are kept |
+| `discord.listen.chime` | `enabled` false, `advisor` "never" | joining in: `advisor` never / brain / decide (the card offers no "never": switching joining in on saves `brain` unless `decide` is picked), `advisor_model`, `advisor_url`, `advisor_remote`, `advisor_timeout_s` (8 brain, 2 decide), `eagerness` 0.5, `eagerness_toward`, `cooldown_s` 900, `per_hour` 2, `asks_per_hour` 20 |
+| `discord.listen.post_check` | `advisor` "brain", `caution` 0.7 | the check of her answers in a public channel; the same advisor keys |
+| `discord.listen.public_enabled` | false | channels open to everyone may open at all (§8.3 has the other conditions) |
+| `discord.listen.public_owner_name` | "never" | "display": she may call him by his Discord display name in a public channel |
+| `discord.listen.public_budget` | 40 an hour, 200 a day | her answers over all public channels; his own are counted, never refused |
+| `discord.listen.never_say` | [] | at most 100 entries, at least 3 characters (2 in CJK); never printed, never shown back |
+| `discord.listen.places.<channel id>`, `servers.<server id>` | {} | a channel's own rules (`hear: "humans"` opens it to everyone), a server's `only_places` |
+| `state.last_chat` | null | where a line she starts herself goes; written by the service |
 
 ## 7. The page
 
@@ -999,10 +1074,14 @@ browser on the PC she runs on, §8.2), model picker, the **Her helpers**
 card (jobs in flight; Approve / Deny / Answer / Stop for anything waiting on the person), the **Tool dialogue**
 card (Professional), cost and latency telemetry, the first-run wizard), **Setup** (`/setup`:
 system health, startup checks, brain and models (a switch refused as busy shows **Unlock**), voice adapter grid,
-avatar banks, You & Amika (names, city, her clock, "When you go quiet": the silence remarks), personality, vision,
-"Text her", danger zone: **Wipe memory** / **Reset everything** — the first attempt waits up to 12 s for her to
-finish, a busy answer names what runs and offers **Force wipe (she stops what she is doing)**; Simple and
-Professional modes), **Tools** (`/tools`: MCP servers
+avatar banks, You & Amika (names, city, her clock, "When you go quiet": the silence remarks, "Skip what she just
+said": `repeat_filter`), personality, vision, "Text her" (Discord, Telegram, Server channels, Channels open to
+everyone, with one **Save & connect** that sends only what changed; the channel editor's **Save channel**, **Remove**
+and **Switch back on** and the card's **Test**, **Reconnect** and **Clear the saved list** act at once; §8.3), danger
+zone: **Wipe memory** / **Reset everything**
+— the first attempt waits up to 12 s for her to finish, a busy answer names what runs and offers **Force wipe (she
+stops what she is doing)** — and **Forget one person** (a Discord user id and the typed word `FORGET`, this PC only);
+Simple and Professional modes), **Tools** (`/tools`: MCP servers
 and task agents with their health, Start and Test; per-tool policies `auto` / `confirm` / `deny`, Add a server and
 Raw config (tools.json) in Professional mode; the IoT switch and its safety statement), **About**
 (`/about`: MekaHime, supporting the project, licenses), and `/flow` (the interactive architecture map).
@@ -1011,16 +1090,17 @@ Raw config (tools.json) in Professional mode; the IoT switch and its safety stat
 The light at the top right of every page (`ui/common.js`, `healthCheck`) is green *System Ready*, yellow *Warnings*
 or breathing red *System Failures*; click it for the list. It polls: Brain, Memory, OpenRouter key (when a role uses
 OpenRouter) or Ollama (when one uses Ollama), Speech / STT, TTS (her voice), Live2D model, every non-green startup
-check from `logs/preflight.json`, and configured bots that cannot connect. The first-run wizard (until
-`onboarded` is true in `config/build_f.json`) asks the person's name (with a pronunciation guide for her voice), city
-and her clock, takes the OpenRouter key if `brain/.env` has none (a green `✓ Key saved … · $N of credit left`, or why
-not), warns about an Ollama model under 27B, and runs the same health check. A failed reply's provider line goes into
-the Use page's chat log. The browser needs
-one click on the page before it allows her audio.
+check from `logs/preflight.json`, and configured bots that cannot connect. That is all it shows of the messengers:
+a public channel that switched itself off, is closed or paused, accounts made quiet, an advisor with no answer and
+an unknown owner show on the launcher's messengers row (`core.light`) and on the Text her card. The first-run wizard
+(until `onboarded` is true in `config/build_f.json`) asks the person's name (with a pronunciation guide for her
+voice), city and her clock, takes the OpenRouter key if `brain/.env` has none (a green `✓ Key saved … · $N of credit
+left`, or why not), warns about an Ollama model under 27B, and runs the same health check. A failed reply's provider
+line goes into the Use page's chat log. The browser needs one click on the page before it allows her audio.
 
 ## 8. Optional add-ons and their rules
 
-Not installed by the setup; the core runs without them.
+Not installed by the setup (but for discord.py, which "Text her" needs: §8.3); the core runs without them.
 
 - **Tools / MCP** ([docs/TOOLS.md](docs/TOOLS.md)): `config/tools.json`, edited on the Tools page. New servers start
   disabled. She decides in character; a post-speech "clerk" call turns what she agreed to into tool calls, each tied
@@ -1035,8 +1115,8 @@ Not installed by the setup; the core runs without them.
   `services.zigbee2mqtt` (pre-flight row `-- IoT safety statement  not accepted (version …)`), and
   `servers/openamika-iot` refuses to start. A new statement version turns IoT off again. Rule 3 of §0 applies: only
   the person turns it on, only harmless devices.
-- **Text her** ([docs/MESSENGERS.md](docs/MESSENGERS.md)): Discord (needs `pip install -r messengers\requirements.txt`
-  in `envs/speech`) and Telegram bots, set on Setup → Text her; only allow-listed user ids reach her.
+- **Text her** (§8.3, [docs/MESSENGERS.md](docs/MESSENGERS.md)): Discord and Telegram bots, set on Setup → Text her;
+  the allow-listed user ids reach her, and on Discord also anyone in a channel the person opened to everyone.
 - **Ollama** (Fully Local): §5.4. Only a model of 27B or more (70B or more for the full, reliable experience;
   smaller ones break her character and her format). Next to her on one card, a 27B model needs a 32 GB GPU and a 70B
   one 72–96 GB; otherwise Ollama on a second PC (Setup → Brain takes its URL), or, in almost every case the better
@@ -1044,11 +1124,13 @@ Not installed by the setup; the core runs without them.
 - **Phone**: `Tailscale_Serve_OpenAmika.bat` (needs Tailscale with MagicDNS + HTTPS); one conversation tab at a time.
   A device on the tailnet can do everything her pages offer except set up, test or start a helper: saving the Tools
   page's settings, **Test** and **Start** (`POST /api/build_f/tools/config`, `tools/test`, `tools/start`) answer 403
-  `Helpers can be set up and started only on the PC OpenAmika runs on.` (like the desktop pet's buttons, §8.2). The
-  rest works from the phone: her pages, the conversation (`/ws/dialog`), its camera (`/ws/camera`), every setting,
-  approving or answering a helper, accepting the IoT safety statement and the smart-home panel; an approval or an
-  acceptance there can start a helper that is already set up and enabled on this PC. `/ws/vlm_feed` (the camera's
-  frames and her spoken lines) opens only for a caller on this PC itself under a local name (the vision service; her
+  `Helpers can be set up and started only on the PC OpenAmika runs on.` (like the desktop pet's buttons, §8.2), and
+  so does Forget one person (`POST /api/build_f/forget`: 403 `Forgetting a person works only on the PC OpenAmika runs
+  on.`). The rest works from the phone, the Text her card's save, channel editor and Test included: her pages, the
+  conversation (`/ws/dialog`), its camera (`/ws/camera`), every setting, approving or answering a helper, accepting
+  the IoT safety statement and the smart-home panel; an approval or an acceptance there can start a helper that is
+  already set up and enabled on this PC. `/ws/vlm_feed` (the camera's frames and her spoken lines) opens only for a
+  caller on this PC itself under a local name (the vision service; her
   own pages opened on this PC pass that too), never over Tailscale. Every page it serves still includes the Tools page,
   whose raw editor shows `config/tools.json` with each value that is or may be a key as `__OPENAMIKA_KEEP_SECRET__`
   (every header; an `env` or `autostart.env` value named or shaped like a key; a value under such a name anywhere in
@@ -1470,6 +1552,74 @@ expressions.
   `pip install --force-reinstall -r brain/requirements-pet.txt`. To check the page without opening a window on
   someone's screen, load `/use?pet=1` in headless Chromium / Microsoft Edge with `--mute-audio`.
 
+### 8.3 Text her: Discord and Telegram (`messengers/`)
+
+One process, `messengers/service.py` in `envs/speech` on port 5215, holds a Socket.IO link to the brain (WebSocket,
+no `Origin`), the Discord bot (discord.py: since v1.1.4 the setup installs it from `speech/requirements.txt`;
+`messengers/requirements.txt` installs it alone, `envs\speech\Scripts\python.exe -m pip install -r
+messengers\requirements.txt`, on Linux `envs/speech/bin/python -m pip install -r messengers/requirements.txt`), the
+Telegram bot (the Bot API over HTTPS, no library) and an HTTP API for the Setup
+page and the launcher. The person's guide is [docs/MESSENGERS.md](docs/MESSENGERS.md), with every key in its
+reference part; the settings are in §6. Rule 9 of §0 covers every switch here. Tested offline only: the tests stand
+in for Discord, Telegram and every model (discord.py 2.7.1; `tests/test_messengers_real_discord.py` runs the bot on
+discord.py's own client, objects and HTTP code, with Discord's payloads in place of the gateway and the API;
+`tests/test_two_clients.py` runs the real brain); nothing here was tried on a real community server or measured with
+her own model as an advisor.
+
+**What runs.** Her text turns go one at a time, for every chat together (`Outbox`). A turn from a channel open to
+everyone waits for every other turn, at most 50 wait at once, and one that waited past its `max_wait_s` is dropped;
+any turn is given up after 150 s (`TURN_TIMEOUT_S`). Each message reaches the brain as `message {text, turn_id,
+context, channel, origin}`. The brain answers `busy` instead of starting a turn while a stage turn is being written,
+is waiting for its `protect` (10 s), or is finished with its voice not played yet (65 s); the Outbox sends it again
+after 1, 2, 4, 5, 5 … s. A turn `dropped` before she said anything is sent once more under a new turn id. A save
+restarts a bot only when its token, its allow list or (Discord) `discord.listen` as stored changed
+(`service.connect_settings`), and the restart keeps the channels that switched themselves off, the quiet accounts,
+the budgets and counts, and each channel's background lines (`DiscordBot._carry_over`, `_room`). A channel open to
+everyone opens only while `public_enabled` is saved, an owner is known (`discord.owner`, else the only allowed
+account that is not a bot), the brain's health answer lists `"features": ["origin"]`, and a post check is chosen,
+can be asked and has not left a question unanswered for the last 300 s (`CHECK_RETRY_S`; a Test that answers lets
+go of it), or the channel has `unchecked: true`; otherwise she is deaf there and `live.discord.blocked` says why.
+The check of one turn takes at most 60 s (`POST_CHECK_MAX_S`), and with no answer nothing of the turn is posted.
+
+**Who sees what** (`DiscordChat.origin`, `brain/f_origin.py`). His DMs, the people on the allow list in his server's
+channels, Telegram, the stage and `POST /api/text` are his company, audience `owner`; Telegram, and Discord for a
+person while no owner is known, send no `origin` at all. A DM with someone else is `dm:discord:<id>`, a bot account
+in a server channel `room:discord:<channel id>`, and everyone in a channel open to everyone, him included,
+`public:discord:<channel id>`. A turn outside `owner` sees only its own audience's history and recall and gets no
+tools block (§1). A `public:` or `room:` turn is archived only with `origin.remember: true` (a channel's `remember`;
+never sent for a room) and is never recalled in his company; a guest's DM, a bot's DM too, is archived and recalled in
+his company under the guest's name. The clerk acts only on a turn whose `speaker.owner` is true, so a friend's request
+in his server is never handed to a helper. Her notes for a turn (`context`) are the Chinese of `turn_context` and
+`_public_turn_context` in `messengers/core.py`.
+
+**Routes.** The service: `GET /health` (`light`), `GET /api/status` (the settings with tokens masked and `never_say`
+as a count, `limits`, `live`), `POST /api/config` (a save, whole or not at all; answers the status and `saved`),
+`GET /api/channels`, `POST /api/advisor_test {"use": "chime" | "post"}`, `POST /api/text {"text"}`; each POST needs
+`X-Build-F-Action: messengers` and a JSON body of at most 65536 bytes, never an `Origin`, a local `Host`. The gateway
+passes the page's on: `GET` and `POST /api/build_f/messengers`, `GET /api/build_f/messengers/channels` (without the
+service's `people`), `POST /api/build_f/messengers/advisor_test`, all open to a phone over Tailscale; the save and the
+Test hold the card's own lock (409 `Another change of the Text her card is still being applied. Try again in a
+moment.`), never the shared gate of a wipe. `POST /api/build_f/forget` (gateway, this PC only: 403 `Forgetting a
+person works only on the PC OpenAmika runs on.`) forwards `{"account": "<digits>", "confirmation": "FORGET"}` with `X-Build-F-Action:
+forget-person` to the brain's route of that name. The brain's `POST /api/build_f/advise` (header `advise`) has no
+gateway route: pages cannot reach it ([brain/PROTOCOL.md](brain/PROTOCOL.md)).
+
+**Verify** (read; never print a token or `never_say`):
+- The launcher's messengers row: `ready · Discord @<bot>` (and `· Telegram @<bot>`), `no bot set up — Setup
+  page → Text her`, or `Discord: …` with what needs a look (`1 public channel(s) switched off`, `1 public channel(s)
+  closed: she does not know which account is you`, `post check: her own model did not answer in time; the channels
+  it checks stay closed for 5 minutes`, `she does not know which allowed account is you: Setup → Text her → your own
+  Discord user id`).
+- `GET http://127.0.0.1:5215/api/status` → `discord_library: true`, `live.discord.connected: true`,
+  `live.discord.listen` `"on"` (or `"mention-only: the Message Content Intent is not granted"`), `live.discord.owner`
+  `"set"` / `"the only allowed account"` / `"not set"`, `live.discord.public_ready` `{owner, brain, check, …}`, and
+  `blocked`, `paused`, `tripped`, `quiet`, `advisors` empty when nothing needs a look.
+- `GET http://127.0.0.1:5202/api/evo/health` → `"features": ["origin"]`.
+- `logs\messengers.log`: `brain: linked (http://127.0.0.1:5202)`, `brain: it keeps audiences apart (features:
+  origin)`, `discord: online as @<bot> (<id>) · listening in server channels`; a turn in a listed channel `discord
+  #lobby (place: hear humans, no name wake, replies): addressed · @<handle>`; a check `discord: post check brain:
+  P(problem) 0.03 in 610 ms; decider at caution 0.70: posts`.
+
 ## 9. Troubleshooting
 
 Start with `envs\brain\Scripts\python.exe launch.py --check` (Linux: `envs/brain/bin/python launch.py --check`), then `logs\<name>.log` of the red row.
@@ -1714,6 +1864,42 @@ each entry below was checked against the code):
   the top-level `enabled` or the helper's `enabled` is false, or her own model did not load (the doll is seated
   after it).
 
+**Text her (§8.3)** — the launcher's messengers row, `live.discord` in `GET http://127.0.0.1:5215/api/status`, and
+`logs/messengers.log`:
+
+- `discord.py is not installed in the speech environment's Python (envs\speech), which runs this service: …` (the
+  card: `discord.py is missing: stop OpenAmika and run Update_OpenAmika.bat.`, the service's `live.discord.missing`;
+  `launch.py --check`: `speech_python discord.py: not installed, so Discord stays off …`) → stop her, run
+  `Update_OpenAmika.bat`, or `envs\speech\Scripts\python.exe -m pip install -r messengers\requirements.txt` (into
+  `envs\speech`, never another Python). On Linux the service, the card and the row name `./update_openamika.sh` and
+  `envs/speech/bin/python -m pip install -r messengers/requirements.txt` (`(envs/speech)` in the first words).
+  `discord.py is not installed in the Python that runs this service (<path>), and Update_OpenAmika.bat installs it
+  into envs\speech only: …` (`./update_openamika.sh … envs/speech` on Linux; `live.discord.own_python: true`; the
+  card shows the same words) → an install on its own environments (§5.6): stop her and run the pip line it gives, in
+  that Python.
+- `discord: channel <id>: her bot may not send messages there, so she answers nothing there; …` → Discord does not let
+  her bot post in that channel (the card's row: `Her bot cannot write here: …`); nothing there reaches her brain or an
+  advisor until the person gives the bot *Send Messages* (*Send Messages in Threads* for a thread).
+- `discord: the Message Content Intent is not granted to this bot, so listening is off …` and `live.discord.listen`
+  `mention-only: …` → the person switches the intent on in the Developer Portal (never do it for them), then
+  **Reconnect** on the card (`POST /api/config {"discord": {"reconnect": true}}`).
+- `discord: discord.owner is not set and more than one person is on the allow list, so she cannot tell which of them
+  is him …`, the row's `she does not know which allowed account is you` → the person types their own id on the card
+  (rule 9: never guess it from the list).
+- `discord: channel <id> is open to everyone, but she is deaf there: <why>` (`live.discord.blocked`) → the words
+  name what is missing (§8.3, **What runs**). `her brain is older than this service: update and restart OpenAmika` →
+  the linked brain's `GET /api/evo/health` has no `"origin"` in `features`: a brain of another checkout or version.
+- `discord: post check <advisor> got no answer (…) in … ms; held back` → nothing of that turn was posted, and the
+  channels it checks stay closed for 5 minutes or until a Test answers; after those 5 minutes the status
+  (`live.discord.advisors["post check"]`) and the light no longer carry it. For `brain`, the brain's `[advise]` line in
+  `logs/brain.log` says why (`capped`: more than `advise_per_hour` questions this hour).
+- `discord: channel <id> switched itself off: …` → read the held-back answers and quiet accounts above it in the log;
+  only the person switches it back on (**Switch back on**, `discord.reopen`) or a restart of the service does.
+- `config: discord.listen has entries that are not read: '…'` → a key or value the service dropped; it falls back
+  to its default, so a mistyped `hear` leaves the channel on the allow list.
+- `discord: her last chat (…) does not say it is his; a line she starts herself is not sent there until he writes to
+  her again` → after the update from v1.1.3: the person writes to her once.
+
 **The page**
 
 - Stage shows `No Live2D model yet` → §5.3, then reload. `Model failed to load` → `setup_tts.py --verify` names the
@@ -1762,10 +1948,12 @@ envs/brain/bin/python -m pip install -r requirements-dev.txt
 envs/brain/bin/python -B -m pytest tests -k "not live" -p no:cacheprovider -q
 ```
 
-1,373 offline tests (pytest's own count with `-k "not live"`, 2026-12-12: 1,263 passed and 110 skipped on a Windows
-install without MekaHime's archived corpora; 81 of the skips are tests that only run on Linux, and one runs only
-where pywebview is installed, as in linux-check's `pet` job): the output contract and both streaming parsers
-(parity), prompt assembly, memory, the usage
+2,502 offline tests (pytest's own count with `-k "not live"`, 2026-12-13, on a Windows install without MekaHime's
+archived corpora: 2,378 passed and 124 skipped with `requirements-dev.txt`, which brings discord.py so that
+the Discord tests run, as in CI; without discord.py the 413 Discord tests skip, 1,965 passed and 537
+skipped; 95 of the skips are tests that only run on Linux, and one runs only where pywebview is installed, as
+in linux-check's `pet` job; 131 subtests): the output contract and both streaming parsers (parity), prompt
+assembly, memory, the usage
 ledger, the control proxies, Fully Local (every role, her surface turn included, on the Ollama transport), the tools
 clerk (with agent autostart and health), the agents bridge against in-process
 fakes of Hermes and nanoMuse (`tests/test_agents_bridge.py`: jobs, approvals, questions, stop, health with
@@ -1801,10 +1989,25 @@ rule, and `--host 0.0.0.0`), their
 pinned snapshot, what is set aside, an offline start that writes nothing, a ledger that cannot be written), the
 helpers' keys that never reach the Tools page (`tests/test_tools_secrets.py`), her self-hosted fonts and how long a
 browser keeps them (`tests/test_ui_fonts.py`), the diagnose zip and a stopped component's reason without what she
-heard, said or was sent (`tests/test_launch_diagnose_words.py`, with lines made to be slow), the IoT safety statement,
-the wipe and the model switch that are never refused by work that cannot finish (`tests/test_wipe_busy.py`: a turn
-that crashes for real in another process, a restart right after it, a dead turn thread, one short wait, the forced
-wipe with a memory write and a reflection still in flight, Unlock, an orphaned memory job; `tests/test_wipe_proxy_force.py`:
+heard, said or was sent (`tests/test_launch_diagnose_words.py`, 100 tests: every log call of `messengers/*.py`
+rendered with sample values, and lines made to be slow), "Text her" (`tests/test_messengers.py`: a v1.1.3 config
+through the real service, and on Linux a saved `config/messengers.json` readable by her user only; `test_messengers_settings.py`: the save and its refusals, never say, the example config,
+`limits`; `test_messengers_setup_routes.py`: the config route, reopen and reconnect, the channel listing, the
+advisor Test; `test_messengers_listen.py`: what she hears in a server channel, the intent fallback;
+`test_messengers_chime.py`, `test_messengers_advisors.py`: joining in, the `brain` and `decide` advisors;
+`test_messengers_places.py`: channels with their own rules and her notes; `test_messengers_owner_public.py`: who he
+is, when a public channel opens, its budgets, what a save's restart keeps; `test_messengers_outbound.py`: the post
+check, never say, a channel that switches itself off; `test_messengers_outbox.py`, `test_messengers_sends.py`: one
+turn at a time, busy and dropped, a failed send; `test_messengers_real_discord.py`: the bot on discord.py's own
+objects, with `tests/_discord_world.py` as Discord's gateway and API, the network refused; `test_gateway_messengers.py`:
+the gateway's routes and Forget one person), who said a turn and who may be shown it (`tests/test_origin.py`; `tests/test_two_clients.py`: the stage and
+the messengers on one real brain), the advise route (`tests/test_f_advise.py`, `tests/test_role_complete.py`), the
+repeat rules (`tests/test_no_repeat.py`, `test_section_labels.py`, `test_json_reply.py`,
+`test_repeat_filter_setting.py`), the measuring script's arithmetic (`tests/test_eval_post_check.py`), the IoT
+safety statement, the wipe and the model switch that are never refused by work that cannot finish
+(`tests/test_wipe_busy.py`: a turn that crashes for real in another process, a restart right after it, a dead turn
+thread, one short wait, the forced wipe with a memory write and a reflection still in flight, Unlock, an orphaned
+memory job; `tests/test_wipe_proxy_force.py`:
 the gateway's wait, force, Unlock, a turn whose brain connection dropped, playback acks during a control), the silence
 clock (`tests/test_silence_clock.py`: no remark while her voice plays, off / rare / normal, the ~4-sentence voice reply
 in the prompt), `launch.py --wipe-memory` / `--diagnose` and the rows that say why (`tests/test_launch_wipe_diagnose.py`), one commit
@@ -1812,12 +2015,13 @@ per utterance (`tests/test_commit_once.py`),
 the launcher pre-flight (`tests/test_launch_preflight.py`: a fresh checkout, Ollama, a foreign voice server on her
 port, her own running ports, the time-zone database, the helpers' start commands and their addresses by scheme, host
 and port only, Hermes's key, the paper doll, the shipped `tools.example.json`, the vision row for her eyes' snapshot,
-the modules each environment is checked for), `setup_core.py` (`tests/test_setup_core.py`: a re-run after an
+the modules each environment is checked for, discord.py while Discord is on, in each system's words), `setup_core.py` (`tests/test_setup_core.py`: a re-run after an
 interrupted first run, damaged packages, the ZIP's nested folder and the cd line, the Hugging Face token question,
 resumable weight downloads, the pinned snapshots: a mirror that sends more than the pinned size, an id spelled
 another way, what is set aside and how, through links and folders that cannot be listed; Python 3.11 / 3.12 /
 3.13), the launcher's ports (`tests/test_launch_ports.py`: a bind not a connect, WinError 10013, the excluded ranges, a reserved port moved in `settings.json`, the window that stays open after a
-failure), what her voice reads (`tests/test_tts_text.py`), the OpenRouter balance, catalog check and provider lines
+failure; `tests/conftest.py` keeps every launcher line a test causes out of this folder's `logs\launcher.log`, so a
+run in her own folder adds nothing to her log or her diagnose zip), what her voice reads (`tests/test_tts_text.py`), the OpenRouter balance, catalog check and provider lines
 (`tests/test_openrouter_feedback.py`), `Update_OpenAmika.bat` (`tests/test_update_script.py`: static checks, and a
 throwaway clone from before the script existed, updated with the README's three lines, with and without a file both
 sides changed), the SenseVoice downloader, and `setup_tts.py` against a local stand-in for Hugging Face
@@ -1826,7 +2030,8 @@ resume, verify, repair, `--from-dir` (also a copy without the doll), banks.json,
 and before it is pinned), `--is-running` and `--stop` on Windows (`tests/test_launch_running.py`), and, on Linux only,
 the five `.sh` scripts with stand-in programs (`tests/test_linux_scripts.py`: the Python each setup finds, a uv that
 its installer put where PATH does not look yet included, `sh` and a link handing over, root refused, the stop and its
-check, the update's refusals, stash and backup, the pet's start script passing `--pet` on) and the launcher's
+check, the update's refusals, stash and backup, the core setup it runs when the pull needs a package, the pet's start
+script passing `--pet` on) and the launcher's
 process control (`tests/test_launch_linux.py`: `/proc`, its listeners and `logs/instance.json`, the signals, a
 terminal that closes, no browser without a display). On Windows those Linux tests skip.
 Replay tests that need MekaHime's archived corpora skip
@@ -1849,8 +2054,12 @@ there is never a reason to touch the person's files.
 
 The browser checks (`tests/browser`, Node.js 24 and Playwright's Chromium: `pnpm --dir tests/browser test`, set up as
 `tests/browser/README.md` says) render the real pages with every API a fixture: the Use page in page and pet mode
-(`use-page.test.cjs`), and the Setup page's voice map Reset and Save, which say they are done only when the gateway
-did it and show its refusal in its own words (`setup-page.test.cjs`).
+(`use-page.test.cjs`), and the Setup page (`setup-page.test.cjs`): the voice map's Reset and Save, which say they
+are done only when the gateway did it and show its refusal in its own words, and the Text her card and its channel
+editor at five window sizes (what a save sends, the checklist of a channel open to everyone, a channel her bot cannot
+see or write in, the never-say box, Forget one person on this PC and on another device, the limits as the service
+serves them, `tests/browser/fixtures/limits.json`, which a Python test compares with `core.limits()`, and a missing
+discord.py in the words the service gives for its system). 113 tests, 2026-12-13.
 
 ## 11. Changing her safely
 
@@ -1878,5 +2087,20 @@ did it and show its refusal in its own words (`setup-page.test.cjs`).
   `services.tts` at it.
 - **Another Live2D model**: a folder in `avatar/models/` ([avatar/models/README.md](avatar/models/README.md),
   [docs/AVATAR.md](docs/AVATAR.md)).
+- **A log line in `messengers/*.py`** that writes a person's name or handle, a chat label, a channel's name or any
+  text: one f-string on `log`, such values with `!r`, and a pattern in `launch.py` (`_SENDER_LINES`,
+  `CHANNEL_IN_LOGS`, `WORDS_IN_LOGS`), or the diagnose zip keeps it; `tests/test_launch_diagnose_words.py` renders
+  every log call of those files and fails on one it has no sample or no pattern for. Never log a `never_say` entry,
+  a token or an advisor's state.
+- **Her notes for a Discord or Telegram turn** are Chinese strings in `messengers/core.py` (`turn_context`,
+  `_public_turn_context`, `_names_line`, `_addressed_line`, `_heard_block`); `tests/test_messengers_places.py` and
+  `tests/test_messengers_owner_public.py` pin them. Change them only with those tests.
+- **A setting of the messengers**: its range table in `core.py` (`LISTEN_NUMBERS`, `CHIME_NUMBERS`, `POST_NUMBERS`,
+  `PUBLIC_BUDGET_NUMBERS`, `PLACE_*`; a switch of a channel also in `core.place_flags`), the Setup card, the example
+  config (a test checks it names every key), `tests/browser/fixtures/limits.json` (compared with `core.limits()`),
+  and the tables in §6 and in docs/MESSENGERS.md.
+- **A new key in `config/build_f.json`**: in the static block, never next to a key a page or the wizard writes, or
+  the update's stash pop conflicts for everyone who changed that key
+  (`test_build_f_json_has_the_new_keys_in_its_static_block`); and read so that a file without it still works.
 
 Support: GitHub issues on https://github.com/zeekk0/OpenAmika, hi@mekahime.com, Discord https://discord.gg/mekahime.

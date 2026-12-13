@@ -483,6 +483,40 @@ class RoleManager:
             return self.options[role][self.selections[role]]
 
 
+class UnknownOption(ValueError):
+    """role_complete was asked for an option its role does not offer (or offers only as disabled)."""
+
+
+def _compat_thinks(compat, config):
+    """True when an OpenAI-compatible option reasons before it answers: its entry (or the server) gives it
+    thinking_tokens, or its chat_template_kwargs switch thinking on."""
+    entry = next((m for m in ((compat or {}).get("models") or []) if m.get("name") == config.get("model_id")), {})
+    tokens = entry.get("thinking_tokens", (compat or {}).get("thinking_tokens"))
+    if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0:
+        return True
+    kwargs = config.get("chat_template_kwargs") or {}
+    return any(kwargs.get(name) is True for name in ("enable_thinking", "thinking"))
+
+
+def short_answer(config, max_tokens, compat=None):
+    """A copy of a role config whose answer cap is at most `max_tokens`, for a call that needs only a few tokens back
+    (the advisor's number). An option that thinks before it answers keeps its cap, since the thinking is counted in
+    it (OpenRouter's max_tokens, Ollama's num_predict, Alibaba's total, an OpenAI-compatible entry's thinking_tokens).
+    The cap is never raised. On Alibaba the cap is in three fields, and all three are set."""
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
+        raise ValueError("max_tokens must be a whole number of at least 1")
+    if config.get("reasoning_enabled") or config.get("mandatory_reasoning"):
+        return config
+    if config.get("transport") == COMPAT and _compat_thinks(compat, config):
+        return config
+    short = dict(config)
+    short["max_tokens"] = min(max_tokens, int(config["max_tokens"]))
+    if config.get("transport") == ALIBABA:
+        for name in ("request_max_tokens", "output_cap_total"):
+            short[name] = min(short["max_tokens"], int(config[name]))
+    return short
+
+
 def install_roles(g, root, memory, meter, scope, local, pricing):
     """Called at the end of f_bridge.install, after its native meter wrappers."""
     manager = RoleManager(g, root, memory, meter, pricing)
@@ -585,14 +619,15 @@ def install_roles(g, root, memory, meter, scope, local, pricing):
         choice = manager.selected("memory_write")
         if "native_key" in choice:
             return manager.native_extract(events, chunk_id)
-        rows = [{"source_id": e["id"], "date": e["time"], "source_kind": e.get("source_kind", "mixed"),
-                 "speakers": {"user": e.get("user", ""), "assistant": e.get("assistant", "")}} for e in events]
+        f_extract = __import__("f_extract")
+        rows = f_extract.extraction_rows(events)
         chunk = {"id": "chunk-"+chunk_id, "events": rows}
-        messages = [{"role": "system", "content": __import__("f_extract").writer_prompt()},
+        messages = [{"role": "system", "content": f_extract.writer_prompt(f_extract.PERSONA_NAME, rows)},
                     {"role": "user", "content": json.dumps(rows, ensure_ascii=False, separators=(",", ":"))}]
         with scope("memory_write", getattr(local, "turn_id", "")):
             result = client(choice["config"]).complete(choice["config"], messages, metadata=metadata("memory_write"))
         facts, rejected = parse_isolated_facts(result["text"], chunk)
+        f_extract.attribute_guest_facts(facts, rows)
         if rejected:
             path = memory.folder / "quarantine" / (hashlib.sha256(chunk_id.encode()).hexdigest()+".json")
             _write(path, {"chunk_id": chunk_id, "source_ids": [e["id"] for e in events], "rejected": rejected})
@@ -629,15 +664,30 @@ def install_roles(g, root, memory, meter, scope, local, pricing):
             return output
         memory.embed_fn = embed
 
-    def role_complete(role, messages, *, phase=None, turn_id=""):
-        """Metered non-streaming completion on the selected model of `role`
-        (f_tools uses this for the tool phase; `phase` defaults to the role name)."""
-        choice = manager.selected(role)
+    def role_complete(role, messages, *, phase=None, turn_id="", option=None, max_tokens=None, timeout=None):
+        """Metered non-streaming completion on the selected model of `role` (f_tools uses this for the tool phase,
+        f_advise for the advisor; `phase` defaults to the role name).
+
+        option: the key of another option of that role to run on instead (UnknownOption when the role offers none
+        such, or only a disabled one). max_tokens: a shorter answer cap for this call (short_answer: an option that
+        thinks first keeps its own). timeout: the client's (connect, read) seconds for this call instead of its
+        120 or 600 s read timeout."""
+        if option is None:
+            choice = manager.selected(role)
+        else:
+            with manager.lock:
+                choice = manager.options[role].get(option)
+            if choice is None or choice.get("disabled"):
+                raise UnknownOption(f"{ascii(option)} is not a model the {role} role offers")
         if "config" not in choice:
-            raise RuntimeError(f"role {role!r} is on a native provider; the tool phase needs an OpenRouter/Alibaba model")
-        cfg = choice["config"]
+            raise RuntimeError(f"role {role!r} is on a native provider; this call needs a model on OpenRouter, "
+                               "Alibaba, Ollama or an OpenAI-compatible server")
+        cfg = choice["config"] if max_tokens is None else short_answer(choice["config"], max_tokens, manager.compat)
+        caller = client(cfg)
+        if timeout is not None:
+            caller.timeout = timeout
         with scope(phase or role, turn_id or getattr(local, "turn_id", "")):
-            return client(cfg).complete(cfg, messages, metadata=metadata(phase or role))
+            return caller.complete(cfg, messages, metadata=metadata(phase or role))
     g["F_ROLE_COMPLETE"] = role_complete
 
     _guard_model_routes(g, manager)

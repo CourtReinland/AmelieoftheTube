@@ -16,6 +16,8 @@ started with, new calls take the new one.
 
 /api/build_f/conversation: "silence_remarks" (off | rare | normal), how often she remarks on a silence ("you're
 quiet"), stored in config/build_f.json and applied at once (webui's idle check reads g['SILENCE_REMARKS']).
+"repeat_filter" (true | false; Setup: "Skip what she just said"), stored there too; po_contract.repeat_filter_on reads
+the file again once it changes, so it applies from her next reply.
 """
 import contextlib
 import functools
@@ -244,24 +246,35 @@ def install_controls(g, meter):
             out[key] = value if ok else default
         return out
 
+    def repeat_filter():
+        """build_f.json "repeat_filter" as po_contract.repeat_filter_on reads it: off only when it is false."""
+        try:
+            document = json.loads(build_f_path().read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            return True
+        return not (isinstance(document, dict) and document.get('repeat_filter') is False)
+
     def conversation_settings():
         choice = silence_remarks_value(g.get('SILENCE_REMARKS'))
         base = g.get('IDLE_TRIGGER_SECONDS', 30)
         factor = SILENCE_FACTORS.get(choice)
         return {'ok': True, 'silence_remarks': choice, 'choices': list(SILENCE_REMARKS),
-                'interval_s': None if factor is None else int(base * factor), **voice_timeouts()}
+                'interval_s': None if factor is None else int(base * factor), 'repeat_filter': repeat_filter(),
+                **voice_timeouts()}
 
     @g['app'].route('/api/build_f/conversation', methods=['GET', 'POST'])
     def conversation():
         try:
             if g['request'].method == 'POST':
                 value = action_request('conversation')
-                allowed = {'silence_remarks', *VOICE_TIMEOUTS}
+                allowed = {'silence_remarks', 'repeat_filter', *VOICE_TIMEOUTS}
                 if not value or not set(value) <= allowed:
-                    raise ValueError('Only silence_remarks, tts_first_audio_timeout_ms and tts_sentence_timeout_ms '
-                                     'can be set here.')
+                    raise ValueError('Only silence_remarks, repeat_filter, tts_first_audio_timeout_ms and '
+                                     'tts_sentence_timeout_ms can be set here.')
                 if 'silence_remarks' in value and value['silence_remarks'] not in SILENCE_REMARKS:
                     raise ValueError('silence_remarks must be off, rare or normal.')
+                if 'repeat_filter' in value and not isinstance(value['repeat_filter'], bool):
+                    raise ValueError('repeat_filter must be true or false.')
                 low, high = VOICE_TIMEOUT_RANGE
                 for key in VOICE_TIMEOUTS:
                     if key in value:

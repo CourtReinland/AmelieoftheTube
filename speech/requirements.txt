@@ -15,3 +15,6 @@ websockets
 python-multipart
 python-socketio[asyncio_client]>=5.11
 aiohttp>=3.9
+# Discord for "Text her" (messengers/service.py; Telegram needs nothing more). The same range as
+# messengers/requirements.txt, which installs it alone by hand.
+discord.py>=2.3,<3

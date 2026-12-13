@@ -247,6 +247,27 @@ def test_diagnose_cuts_a_saved_key_without_its_scheme_and_written_into_a_url(che
                                       'notes refused <removed>.', 'pad key=<removed>;', 'line kept']
 
 
+def test_her_never_say_lines_of_four_characters_or_more_are_cut_from_the_zip(checkout):
+    """discord.listen.never_say holds what she must not post in a channel open to everyone (a real name, an
+    address). A log line can hold one in what someone wrote, so those of four characters or more are cut like a
+    secret; a shorter one (two Chinese characters may be an entry) would cut pieces out of every other line."""
+    (checkout / 'config').mkdir(exist_ok=True)
+    listen = {'never_say': ['Sam Example', ' 12 Harbour Lane ', '李明家里', '李明', 'Bob', 7]}
+    (checkout / 'config' / 'messengers.json').write_text(json.dumps({'discord': {'listen': listen}}), 'utf-8')
+    assert launch.never_say_entries({'discord': {'listen': listen}}) == {'Sam Example', '12 Harbour Lane', '李明家里'}
+    for broken in ({}, {'discord': None}, {'discord': {'listen': []}}, {'discord': {'listen': {'never_say': 'Sam'}}}, []):
+        assert launch.never_say_entries(broken) == set()
+    secrets = launch.known_secrets()
+    assert {'Sam Example', '12 Harbour Lane', '李明家里'} <= set(secrets) and not {'李明', 'Bob'} & set(secrets)
+    logs = checkout / 'logs'
+    logs.mkdir()
+    (logs / 'brain.log').write_text('[Hane] said: Sam Example lives at 12 Harbour Lane\n[Hane] 李明家里 ok, Bob\n', 'utf-8')
+    path = launch.diagnose(None, out=lambda *a: None)
+    with zipfile.ZipFile(path) as bundle:
+        brain_log = bundle.read('logs/brain.log').decode('utf-8')
+    assert brain_log == '[Hane] said: <removed> lives at <removed>\n[Hane] <removed> ok, Bob\n'
+
+
 def test_diagnose_works_before_the_setup_made_settings_json(checkout):
     path = launch.diagnose(None, out=lambda *a: None)
     with zipfile.ZipFile(path) as bundle:

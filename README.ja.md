@@ -175,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File scripts\update_once.ps1
 4. **STEP 4 — 新しいフォルダーでセットアップを実行**：インストールの STEP 4 と STEP 5 を新しいフォルダーで。2回目は速くなります。
 5. **STEP 5 — 新しいフォルダーから彼女を起動。** 名前と街をもう一度聞かれることがありますが、記憶はすべて残っています。彼女があなたを覚えているのを確かめてから、古いフォルダーを消してください。
 
-**アップデートで変わること。** 彼女のページは、このPCでは`localhost`と`127.0.0.1`で、Tailscaleでは`Tailscale_Serve_OpenAmika.bat`が設定するhttpsのTailscale Serve経由で開けます（`tailscale serve --http`で作った設定には応答しません）。自分のリバースプロキシやほかの名前で開くには、その名前を`OPENAMIKA_ALLOWED_HOSTS`に書きます（書き方は[speech/README.md](speech/README.md)）。彼女のDiscord・Telegramサービス（ポート5215）にPOSTする自作のスクリプトは、ヘッダー`X-Build-F-Action: messengers`とJSONの本文を送ります。ないと`403`か`415`が返ります（[docs/MESSENGERS.md](docs/MESSENGERS.md)）。Toolsページはヘルパーのキーを`__OPENAMIKA_KEEP_SECRET__`と表示し（保存してもキーは残ります）、診断用のzipには彼女が聞いたことと話したことが入りません。
+**アップデートで変わること。** 彼女のページは、このPCでは`localhost`と`127.0.0.1`で、Tailscaleでは`Tailscale_Serve_OpenAmika.bat`が設定するhttpsのTailscale Serve経由で開けます（`tailscale serve --http`で作った設定には応答しません）。自分のリバースプロキシやほかの名前で開くには、その名前を`OPENAMIKA_ALLOWED_HOSTS`に書きます（書き方は[speech/README.md](speech/README.md)）。彼女のDiscord・Telegramサービス（ポート5215）にPOSTする自作のスクリプトは、ヘッダー`X-Build-F-Action: messengers`とJSONの本文を送ります。ないと`403`か`415`が返ります（[docs/MESSENGERS.md](docs/MESSENGERS.md)）。Toolsページはヘルパーのキーを`__OPENAMIKA_KEEP_SECRET__`と表示し（保存してもキーは残ります）、診断用のzipには彼女が聞いたことと話したことが入りません。Discordについては、アップデートでdiscord.pyが入ります。許可リストに2つ以上のアカウントがあるときは、Setup → Text her → **Your own Discord user id**にあなた自身のIDを入れてください。入れないと、どれがあなたか彼女には分かりません。サーバーのチャンネルを聞くこと、自分から会話に入ること、全員に開いたチャンネルは新しい機能で、オンにするまでオフです（[docs/MESSENGERS.md](docs/MESSENGERS.md)）。Setup → You & Amika →「Skip what she just said」は新しい設定で、初期状態はオンです。オフにすると、一字一句同じに言い直したひと言目だけを省く、以前の動きになります。
 
 > 💖 Amikaのおかげで毎日が少しでも楽しくなったら、[GitHub](https://github.com/zeekk0/OpenAmika)で⭐をつけてもらえるとうれしいです。もっとたくさんの人が彼女に出会えます！ · プロジェクトへのご支援: https://www.mekahime.com/donate
 
@@ -216,7 +216,7 @@ envs\brain\Scripts\python.exe scripts\setup_tts.py                   # 声、Liv
 
 ## 話しかける
 
-OpenAmikaフォルダーの`Start_OpenAmika.bat`をダブルクリックします（PowerShellでは`.\Start_OpenAmika.bat`）。コンソールが1つ開いて彼女のすべてが起動し、準備ができるとブラウザーで **http://localhost:53000** が開きます（約1分。初回はもう数分かかります）。最初に開いたとき、彼女が自己紹介をして、あなたの名前と住んでいる街、そして`brain\.env`にまだキーがなければOpenRouterのキーをたずねます。あとは電源ボタンを押して話しかけるか、文字で入力してください。ブラウザーが彼女の声を再生できるよう、ページを一度クリックしてください。あなたが黙っていると、彼女の声が止まった時点から数えて、彼女のほうから話しかけることがあります。頻度はSetup →「You & Amika」→「When you go quiet」で Normal / Rare / Off を選べます。
+OpenAmikaフォルダーの`Start_OpenAmika.bat`をダブルクリックします（PowerShellでは`.\Start_OpenAmika.bat`）。コンソールが1つ開いて彼女のすべてが起動し、準備ができるとブラウザーで **http://localhost:53000** が開きます（約1分。初回はもう数分かかります）。最初に開いたとき、彼女が自己紹介をして、あなたの名前と住んでいる街、そして`brain\.env`にまだキーがなければOpenRouterのキーをたずねます。あとは電源ボタンを押して話しかけるか、文字で入力してください。ブラウザーが彼女の声を再生できるよう、ページを一度クリックしてください。あなたが黙っていると、彼女の声が止まった時点から数えて、彼女のほうから話しかけることがあります。頻度はSetup →「You & Amika」→「When you go quiet」で Normal / Rare / Off を選べます。言おうとしたことがさっき言ったことの繰り返しでしかないときは、それを言わず、あなたがまた話すまで黙っています（Setup →「You & Amika」→「Skip what she just said」、初期状態はオン）。
 
 各ページ右上のランプは彼女の状態です。緑ならすべて正常で、クリックすると問題のある項目が見られます。止めるときは`Stop_OpenAmika.bat`をダブルクリックします（またはコンソールでCtrl+C）。何も起動せずに全体をチェックするには`envs\brain\Scripts\python.exe launch.py --check`を実行します。最後に`result: ready`と出るか、直すべき項目が表示されます。
 
@@ -244,15 +244,19 @@ OpenAmikaフォルダーの`Start_OpenAmika.bat`をダブルクリックしま�
 | Setupページで`Model selection is busy` | メッセージの横の **Unlock** を押します。彼女はしていることをやめ、切り替えが通ります。 |
 | コンソールのbrainの行（またはSetupページの`brain start`）が赤い | その行に理由が出ます：ポートが使われている、環境が壊れている、モデルが入りきらない、キーがない。 |
 | Toolsページのヘルパーのカードが赤い、または彼女がHermesやnanoMuseにつながらないと言う | `envs\brain\Scripts\python.exe launch.py --check`を実行し、`agent`と`hermes key`の行を見てください。各メッセージの意味と直し方は[docs/TOOLS.md](docs/TOOLS.md#when-it-does-not-work)にあります。 |
+| Discordで彼女があなたをゲストとして扱う、またはSetup → Text herに`She cannot tell which listed account is you`と出る | **Your own Discord user id**にあなた自身のIDを入れ（Discord：ユーザー設定 → 詳細設定 → 開発者モード、それから自分の名前を右クリック → ユーザーIDをコピー）、**Save & connect**を押します。 |
+| Setup → Text herに`discord.py is missing: stop OpenAmika and run Update_OpenAmika.bat.`（Linux：`… run ./update_openamika.sh.`）と出る | そのとおりにしてください。または、彼女を止めた状態で`envs\speech\Scripts\python.exe -m pip install -r messengers\requirements.txt`（Linux：`envs/speech/bin/python -m pip install -r messengers/requirements.txt`）を実行します。 |
+| `Discord has not granted the Message Content Intent, so she hears @mentions only.` | Discord Developer Portal → あなたのアプリ → Bot → Privileged Gateway Intents → Message Content Intent → Save Changes。それからカードの **Reconnect** を押します。 |
+| 全員に開いたチャンネルに`Closed: …`か`Switched itself off: …`と出る | `Closed`のあとに足りないもの（あなたのユーザーID、彼女の脳、返事をチェックするもの）が書かれています。それを直せばチャンネルは開きます。`Switched itself off`のときは、`logs\messengers.log`を読んでから、横の **Switch back on** を押します。詳しくは[docs/MESSENGERS.md](docs/MESSENGERS.md#if-something-goes-wrong)へ。 |
 
-各パーツのログは`logs\`にあります。それでも解決しないときは、`envs\brain\Scripts\python.exe launch.py --diagnose`を実行してください。`logs\`にzipが1つでき（起動時のチェック、各ログの末尾、キーを除いた設定、バージョン、空きディスクとGPUメモリ）、それを添えて、[Discord](https://discord.gg/mekahime)で質問するか、[issue](https://github.com/zeekk0/OpenAmika/issues)を作成してください。zipには彼女が聞いたこと、彼女が話したこと、人から彼女に届いたメッセージは入りませんが、ログには名前・場所・フォルダーなどの個人的な情報が残っていることがあります。公開する前に中身を確認するか、非公開で送ってください。AIコーディングエージェントを使う場合は、[README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md)を読ませてください。
+各パーツのログは`logs\`にあります。それでも解決しないときは、`envs\brain\Scripts\python.exe launch.py --diagnose`を実行してください。`logs\`にzipが1つでき（起動時のチェック、各ログの末尾、キーを除いた設定、バージョン、空きディスクとGPUメモリ）、それを添えて、[Discord](https://discord.gg/mekahime)で質問するか、[issue](https://github.com/zeekk0/OpenAmika/issues)を作成してください。zipには彼女が聞いたこと、彼女が話したこと、人から彼女に届いたメッセージ、DiscordやTelegramで誰が書いたか、そしてnever-sayリストの4文字以上の項目は入りませんが、ログには名前・場所・フォルダーなどの個人的な情報が残っていることがあります。公開する前に中身を確認するか、非公開で送ってください。AIコーディングエージェントを使う場合は、[README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md)を読ませてください。
 
 ## オプション機能
 
 - **完全ローカル**：[Ollama](https://ollama.com)をインストールして`ollama pull gemma3:27b`を実行し（17 GB。27B以上のほかのモデルでも構いません。[どの言語モデルを使う？](#どの言語モデルを使う)を参照）、Setupページで Brain → Ollama → Detect models → Use this model を選びます。キーは不要です。別のPCで動くOllamaを使う場合は、Detect modelsの前にそのアドレスを入力してください。
 - **彼女のヘルパー**：Hermes AgentやnanoMuseが彼女の用事をこなし、舞台では紙人形が彼女の横に立ちます（[下記](#彼女のヘルパーhermesとnanomuse)）。ほかのMCPサーバーもToolsページで使えます（[docs/TOOLS.md](docs/TOOLS.md)）。
 - **スマートホーム**：彼女が切り替えられるZigbeeプラグ（[IoT/README.md](IoT/README.md)）。ToolsページでIoT安全に関する声明（[docs/IOT_DISCLAIMER.md](docs/IOT_DISCLAIMER.md)）を読んで同意するまでオフのままです。彼女は言語モデルで動いていて間違えることもあるので、暖房器具、錠、バルブなど、危険につながるものは絶対につながないでください。
-- **テキストで話す**：DiscordやTelegramから（[docs/MESSENGERS.md](docs/MESSENGERS.md)）。
+- **テキストで話す**：DiscordやTelegramから（[docs/MESSENGERS.md](docs/MESSENGERS.md)）。設定はSetup → Text herです。彼女に届くのは、あなたが許可したユーザーIDだけです。Telegramではリストのどのアカウントもあなただと受け取るので、あなた自身だけを入れてください。Discordでは、サーバーのチャンネルを聞いたり、自分から会話に入ったり、全員に開いたチャンネルで誰にでも返事をしたりもできます。どれもオンにするまでオフです。彼女が返事をするメッセージは、あなたの言葉と同じように彼女の言語モデルに送られます。Discordでは、書いた人の表示名とハンドルも付きます（彼女があなたからだと受け取るDMと、全員に開いたチャンネルでのあなた自身のメッセージを除きます）。自分から会話に入る設定がオンで、モデルがクラウドのものなら、質問のたびにチャンネルの直近の数行（名前とハンドルも）がそのプロバイダーに送られます。全員に開いたチャンネルでは、返事のたびにあなたのモデルのアカウントで支払われます。そうした会話には、あなたと彼女のほかの会話、あなたについての記憶、あなたの名前と街、彼女の時計、彼女のヘルパーは渡りません。開く前に[docs/MESSENGERS.md](docs/MESSENGERS.md#before-a-public-place-is-switched-on)を読んでください。Discordにはdiscord.pyが必要です。セットアップで入り、足りないときは`Update_OpenAmika.bat`（Linux：`./update_openamika.sh`）がもう一度入れます。
 - **スマートフォンから**：`Tailscale_Serve_OpenAmika.bat`を使うと、[Tailscale](https://tailscale.com)経由で自分のデバイスから彼女にアクセスできます（httpsのTailscale Serveです。自分で作ったhttpの設定には応答しません。彼女のポートのTailscale Funnelはオフのままにします。[speech/README.md](speech/README.md)を参照）。そのデバイスからは、ヘルパーの設定・テスト・起動はできません（このPCで行います）。彼女のページでできるほかのことはすべてでき、スマートホームの安全に関する声明への同意やヘルパーの依頼の承認もできます。どちらも、このPCで設定済みのヘルパーを起動することがあります。
 
 ## 彼女のヘルパー：HermesとnanoMuse

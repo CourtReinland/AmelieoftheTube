@@ -1830,6 +1830,9 @@ def _drain_relays():
     active = g.get("_ws_active")
     if active:
         return                         # she is mid-turn; try again on the next poll tick
+    waits = g.get("_her_line_waits")
+    if callable(waits) and waits(sid):
+        return                         # another client's reply is not protected yet (webui); the next tick
     while True:
         if not _RELAY_QUEUE:
             return

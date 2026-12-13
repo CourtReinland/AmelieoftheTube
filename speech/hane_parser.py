@@ -26,7 +26,11 @@ Extractor 返回的是一批 `(emotion_key, delta_text)` 二元组：
     **防想法泄漏**：这种引号在右引号到达、这一行的尾巴判定完之前一个字都不吐；判成想法就整段丢弃。
   * 输出严格按原文位置顺序：前面还有没判定的候选时，后面的段先憋着。
   * 第一段做 blurt 去重（表层已经说出口的开场白，深层又重复一遍）：api 在 surface_done 时
-    set_blurt(reply)；第一段的开头先憋住，直到能判定是否以 blurt 开头为止。
+    set_blurt(reply)；第一段的开头先憋住，直到能判定是否以 blurt 开头为止。With the repeat filter on
+    (config/build_f.json repeat_filter, read at set_blurt) the segments get the gates extract_deep's rules give
+    them (po_contract.cut_echo: the first and the first after her thought in full, the others whole sentences only);
+    off, the first segment only, as before 2026-11-10.
+  * Labelled sections and a reply written as a JSON object of sections are read as extract_deep reads them.
 """
 
 import logging
@@ -51,14 +55,22 @@ from po_contract import (
     _QUOTE_CLOSE_FOR,
     _line_prefix_is_clear,
     _md_span,
+    _ECHO_TAIL,
     _LEAD_PUNCT,
     strip_echo_tail,
     _norm_for_match,
-    dedupe_blurt,
+    could_be_json_reply,
+    could_be_section_label,
+    cut_echo,
+    dedupe_echo_only,
+    echo_remainder,
+    normalize_deep_raw,
+    section_label,
     match_blurt_prefix,
     resolve_emotion,
     sanitize_speech,
 )
+import po_contract as _contract                 # repeat_filter_on, looked up when a turn's quick line is set
 from tts_sfx import SfxScanner, make_sfx_delta
 
 Parts = List[Tuple[Optional[str], str]]
@@ -251,9 +263,46 @@ class _StreamSanitizer:
 
 
 class _BlurtGate:
-    """第一段的 blurt 前缀去重（po_contract.dedupe_blurt 的流式版，2026-10-05 起也切「只重复了前半句/前几个词」）。
+    """The repeat filter on one segment of the deep (po_contract.cut_echo, streamed): the opening is held until the
+    cut is decided for any text it can still grow into, then what follows the cut passes, after the sound tags that
+    open the segment. Mode "full" (the first segment, and the first after her thought: the quick line's echo or a
+    reworded copy of it) or "whole" (any other segment: only whole sentences). It holds while a sound tag may still
+    open the segment, while the opening still matches the quick line letter by letter (at most the quick line's
+    length), while it is still interjections an echo may follow ("Haha," at most twelve letters), and while it can
+    still be a reworded copy: until the first word the quick line lacks, at most 1.67 times its length. At the end of
+    the segment flush decides on all of it (all of it a repeat: nothing but its opening tags; echo_only)."""
+
+    def __init__(self, blurt: str, mode: str = "full"):
+        self.blurt, self.mode = blurt, mode
+        self.text = ""                        # what was held (all of the segment when it never opened)
+        self.echo_only = False                # the segment was nothing but the echo (decided at flush)
+        self._open = not (blurt or "").strip()
+
+    def feed(self, s: str) -> str:
+        if self._open or not s:
+            return s
+        self.text += s
+        kept = cut_echo(self.text, self.blurt, self.mode, final=False)
+        if kept is None:
+            return ""                         # 还可能是重复（逐字对上或改写），继续憋
+        self._open = True
+        return "".join(kept)
+
+    def flush(self) -> str:
+        if self._open:
+            return ""
+        self._open = True
+        tags, rest = cut_echo(self.text, self.blurt, self.mode)
+        self.echo_only = not rest
+        return tags + rest
+
+
+class _MainBlurtGate:
+    """第一段的 blurt 前缀去重（po_contract.dedupe_echo_only 的流式版，2026-10-05 起也切「只重复了前半句/前几个词」）。
     憋住开头，直到能确定：和 blurt 分叉了（重复够长就切掉前缀，否则全放）/ 整条 blurt 都重复了（切掉再放）。
-    还没分叉就一直憋；段落结束时由 flush 决定（全是重复就整段丢掉）。"""
+    还没分叉就一直憋；段落结束时由 flush 决定（全是重复就整段丢掉）。With the repeat filter off this is the only
+    gate, on the first segment, exactly as before 2026-11-10."""
+    mode = "main"
 
     def __init__(self, blurt: str):
         self._blurt = blurt
@@ -268,7 +317,7 @@ class _BlurtGate:
         if state == "pending":
             return ""                         # 还在和 blurt 逐字对上，继续憋
         if state == "strip":
-            rest = strip_echo_tail(self._acc[cut:])   # the echo's closing quote and punctuation go with it
+            rest = (self._acc[cut:] or "").lstrip(_ECHO_TAIL)   # the echo's closing quote and punctuation go with it
             if not rest:
                 return ""                     # 目前全是重复（和它后面的标点），继续憋
             self._open, self._acc = True, ""
@@ -279,7 +328,7 @@ class _BlurtGate:
     def flush(self) -> str:
         if self._open:
             return ""
-        out = dedupe_blurt(self._acc, self._blurt)
+        out = dedupe_echo_only(self._acc, self._blurt)
         self._acc, self._open = "", True
         return out
 
@@ -441,7 +490,8 @@ class _Segment:
     """extract_deep 的一个 found 条目（按原文起点排序后就是 segments 的顺序）。"""
 
     __slots__ = ("start", "kind", "tone", "closed", "body_start", "body_end", "fed", "text",
-                 "done", "started", "san", "gate", "sfx", "emitted_text", "spoken")
+                 "done", "started", "san", "gate", "sfx", "emitted_text", "spoken", "held", "holding",
+                 "after_thought", "role", "buf", "label")
 
     def __init__(self, start: int, kind: str, tone: str):
         self.start = start
@@ -459,6 +509,17 @@ class _Segment:
         self.sfx = SfxScanner()
         self.emitted_text = False
         self.spoken: List[str] = []       # 过了 blurt 去重、进声效扫描器之前的文字（= 契约 segment text）
+        # the opening, held while it could still be a section label, in the pieces it came in (passed on in the
+        # same pieces, so the gate after it sees what it would have seen without the hold)
+        self.held: List[str] = []
+        self.holding = True
+        self.after_thought = False        # her thought (我心想：) came between the segment before and this one
+        # what the segment is, decided in order as extract_deep decides it: "label", "speech", "moved" (a thought or
+        # action section after its label: never spoken), "held" (waiting with a bare label word for a second label),
+        # "candidate" (that bare word); None until it is decided
+        self.role: Optional[str] = None
+        self.buf: List[str] = []          # the text of a "held" or "candidate" segment, in its pieces
+        self.label: Optional[str] = None  # a candidate's kind
 
 
 class DeepSpeechExtractor:
@@ -488,6 +549,24 @@ class DeepSpeechExtractor:
         self._segments: List[_Segment] = []
         self._blurt: Optional[str] = None
         self._first_claimed = False
+        # the repeat filter, as extract_deep applies it (po_contract.echo_cut): on or off (config/build_f.json, read
+        # when the quick line is set); off, the first segment that is no label gets the echo gate; on, the next
+        # segment is checked in full (the first, or the first after her thought), or against what is left of the
+        # quick line after a segment that was all echo, or for whole sentences
+        self._filter = True
+        self._first = True
+        self._fresh = True
+        self._rest_of_blurt: Optional[str] = None
+        self._prev_start = 0                     # where the segment before began (her thought between them?)
+        # labelled sections (po_contract.section_label), as extract_deep reads them
+        self._section: Optional[str] = None     # the kind of the label just read
+        self._labels = 0                         # segments written as a label so far
+        # a bare label word, and what came after it, until a second label confirms the layout or the reply ends
+        self._pending: Optional[List[_Segment]] = None
+        # True while the reply could still be a JSON object of sections (po_contract.could_be_json_reply): held,
+        # then read in contract shape at the end, as the brain reads it. False once it cannot: spoken as it arrives.
+        self._json_hold = True
+        self._held_ends: List[int] = []          # where each chunk ended while it was held
         self._last_emotion_key: Optional[str] = None
         self._finished = False
 
@@ -511,26 +590,55 @@ class DeepSpeechExtractor:
         if self._first_claimed:
             return False
         self._blurt = (blurt or "").strip() or None
+        self._filter = _contract.repeat_filter_on()
         return True
 
     def feed(self, chunk: str) -> Parts:
         if not chunk or self._finished:
             return []
         self._raw += chunk
-        self._m.extend(chunk)
         try:
+            if self._json_hold:
+                if could_be_json_reply(self._raw):
+                    self._held_ends.append(len(self._raw))
+                    return []
+                self._json_hold = False            # what was held is read now, in the pieces it came in
+                return self._read_held()
+            self._m.extend(self._raw[len(self._m):])
             self._advance(final=False)
             return self._emit(final=False)
         except Exception:
             return self._fail()
+
+    def _read_held(self) -> Parts:
+        """What the JSON hold kept, read up to the end of the text in the pieces it came in, as if it had streamed."""
+        full, ends, self._held_ends = self._raw, sorted(set(self._held_ends + [len(self._raw)])), []
+        out: Parts = []
+        for end in ends:
+            self._raw = full[:end]
+            self._m.extend(self._raw[len(self._m):])
+            self._advance(final=False)
+            out += self._emit(final=False)
+        return out
 
     def flush(self) -> Parts:
         """流结束。没闭合的引号段按现状封口，段末补 \\n；还没判定的候选按全文判定。"""
         if self._finished:
             return []
         try:
+            out: Parts = []
+            if self._json_hold:
+                # held whole and nothing read yet: read it in contract shape; when it is not such an object, as it came
+                self._json_hold = False
+                shaped = normalize_deep_raw(self._raw)
+                if shaped == self._raw:
+                    out = self._read_held()
+                else:
+                    self._raw, self._m, self._held_ends = shaped, list(shaped), []
             self._advance(final=True)
-            out = self._emit(final=True)
+            out += self._emit(final=True)
+            if self._pending is not None:
+                self._resolve(False, out)          # no second label came: the bare word was a line she says
         except Exception:
             return self._fail()
         self._finished = True
@@ -704,10 +812,10 @@ class DeepSpeechExtractor:
                 break
             if not seg.started:
                 seg.started = True
-                if not self._first_claimed:
-                    self._first_claimed = True
-                    if self._blurt:
-                        seg.gate = _BlurtGate(self._blurt)
+                self._first_claimed = True
+                # everything before this segment is read and masked by now, as in extract_deep's last pass
+                seg.after_thought = bool(THINK_RE.search("".join(self._m[self._prev_start:seg.start])))
+                self._prev_start = seg.start
                 self._last_emotion_key = seg.tone
             if seg.kind == "tagged":
                 end = seg.body_end
@@ -722,7 +830,71 @@ class DeepSpeechExtractor:
             self._close_segment(seg, out)
         return out
 
+    # Sections, in the order of the segments, as extract_deep reads them: a segment written as a label (a colon, a
+    # bare speech label, or a bare word once a second label shows the layout) is not said and sets the section; the
+    # segment after a thought or action label goes to her thought. The voice cannot know whether a second label comes,
+    # so a bare thought or action word and everything after it wait (role "held") until one does or the reply ends;
+    # then they are read as labels or as lines she says. A reply without such a word streams as before.
     def _say(self, seg: _Segment, text: str, out: Parts) -> None:
+        if not text:
+            return
+        if seg.holding:
+            seg.held.append(text)
+            if could_be_section_label("".join(seg.held)):
+                return
+            pieces, seg.held, seg.holding = seg.held, [], False
+            for piece in pieces:
+                self._content(seg, piece, out)
+            return
+        self._content(seg, text, out)
+
+    def _content(self, seg: _Segment, text: str, out: Parts) -> None:
+        if seg.role is None:
+            self._classify(seg)
+        if seg.role == "held":
+            seg.buf.append(text)
+        elif seg.role == "speech":
+            self._pass(seg, text, out)
+
+    def _classify(self, seg: _Segment) -> None:
+        """A segment that is no label: what it is, unless a bare label word waits."""
+        if self._pending is not None:
+            seg.role = "held"
+            self._pending.append(seg)
+        else:
+            self._take(seg)
+
+    def _take(self, seg: _Segment) -> None:
+        if seg.after_thought:
+            self._fresh = True
+        if self._section in ("thought", "action"):
+            self._section, seg.role, self._fresh = None, "moved", True
+            return
+        self._section = None
+        seg.role = "speech"
+        seg.gate = self._gate()
+
+    def _label(self, seg: _Segment, kind: str) -> None:
+        if seg.after_thought:
+            self._fresh = True
+        self._section, seg.role = kind, "label"
+
+    def _gate(self):
+        """The quick-line gate of the next segment she says (extract_deep's choice, in the same order)."""
+        first, fresh, rest_of_blurt = self._first, self._fresh, self._rest_of_blurt
+        self._first = self._fresh = False
+        self._rest_of_blurt = None
+        if not self._blurt:
+            return None
+        if not self._filter:
+            return _MainBlurtGate(self._blurt) if first else None
+        if fresh:
+            return _BlurtGate(self._blurt, "full")
+        if rest_of_blurt:
+            return _BlurtGate(rest_of_blurt, "full")
+        return _BlurtGate(self._blurt, "whole")
+
+    def _pass(self, seg: _Segment, text: str, out: Parts) -> None:
         if seg.gate is not None:
             text = seg.gate.feed(text)
         if text:
@@ -730,15 +902,54 @@ class DeepSpeechExtractor:
             self._emit_sfx(seg, seg.sfx.feed(text), out)
 
     def _close_segment(self, seg: _Segment, out: Parts) -> None:
-        if seg.gate is not None:
+        if seg.holding:                            # all of it could be a label: decide now
+            pieces, seg.held, seg.holding = seg.held, [], False
+            label = section_label("".join(pieces))
+            if label:
+                self._labels += 1
+                kind, alone = label
+                if alone or self._labels > 1:
+                    if self._pending is not None:
+                        self._resolve(True, out)
+                    self._label(seg, kind)
+                else:                              # a bare word: a label only if a second one comes
+                    seg.role, seg.buf, seg.label = "candidate", pieces, kind
+                    self._pending = [seg]
+                seg.done = True
+                return
+            for piece in pieces:
+                self._content(seg, piece, out)
+        if seg.role is None:
+            self._classify(seg)                    # an empty segment takes its place in the order too
+        if seg.role != "held":
+            self._finish(seg, out)
+        seg.done = True
+
+    def _finish(self, seg: _Segment, out: Parts) -> None:
+        if seg.role == "speech" and seg.gate is not None:
             rest = seg.gate.flush()
             if rest:
                 seg.spoken.append(rest)
                 self._emit_sfx(seg, seg.sfx.feed(rest), out)
+            if seg.gate.mode == "full" and seg.gate.echo_only:   # all of it echo: the next one goes on from there
+                self._rest_of_blurt = echo_remainder(seg.gate.text, seg.gate.blurt)
         self._emit_sfx(seg, seg.sfx.flush(), out)
         if seg.emitted_text:
             out.append((seg.tone, "\n"))          # 段封闭哨兵：分句器据此把本段残留归给本段 tone
-        seg.done = True
+
+    def _resolve(self, labelled: bool, out: Parts) -> None:
+        """The bare label word that waits, and what waits after it: labels after all (a second label came), or lines
+        she says (the reply ended without one)."""
+        pending, self._pending = self._pending, None
+        for seg in pending:
+            if seg.role == "candidate" and labelled:
+                self._label(seg, seg.label)
+                continue
+            self._take(seg)
+            if seg.role == "speech":
+                for piece in seg.buf:
+                    self._pass(seg, piece, out)
+            self._finish(seg, out)
 
     @staticmethod
     def _emit_sfx(seg: _Segment, events, out: Parts) -> None:

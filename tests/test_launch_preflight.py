@@ -599,3 +599,83 @@ def test_the_brain_environment_is_checked_for_the_modules_its_programs_import():
     setup = setup_core.ENV_SPECS["brain"][3]
     assert set(launcher) <= set(setup)                       # the setup checks at least what the launcher checks
     assert [name for name in setup if name not in imported and name not in NOT_IMPORTED] == []
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["envs-speech", "a-python-of-its-own"])
+def test_the_deep_check_warns_while_discord_is_on_and_speech_python_lacks_discord_py(fresh, monkeypatch, own):
+    """The setup checks discord.py in envs/speech; launch.py --check, which an update by hand ends with, says so too
+    while Discord is on with a token in config/messengers.json, in a warning row of its own: the rest of her runs
+    without it, and a Telegram-only install never needs it. Update_OpenAmika.bat installs it into envs/speech only,
+    so a speech_python of the install's own is told the pip line for that Python."""
+    monkeypatch.setattr(launch, "ROOT", fresh)
+    python = fresh / ("own-env" if own else "envs/speech") / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"")
+    cfg = example_cfg(fresh)
+    cfg["speech_python"] = str(python)
+    run = launch.subprocess.run
+
+    def speech_python(cmd, **kw):                            # an environment with everything but discord.py
+        if cmd[0] == str(python):
+            names = ast.literal_eval(cmd[-1].split("names=")[1].split("; missing")[0])
+            return subprocess.CompletedProcess(cmd, 0, stdout=",".join(n for n in names if n == "discord") + "\n",
+                                               stderr="")
+        return run(cmd, **kw)
+
+    monkeypatch.setattr(launch.subprocess, "run", speech_python)
+    config = fresh / "config" / "messengers.json"
+    config.parent.mkdir()
+    for discord in (None, {"enabled": False, "token": "t"}, {"enabled": True, "token": " "}):
+        if discord is not None:
+            config.write_text(json.dumps({"discord": discord}), "utf-8")
+        got = checks(launch.preflight(cfg, None, None, None, None, [], [], [], deep=True))
+        assert got["speech_python imports"] == ("ok", "all importable")
+        assert "speech_python discord.py" not in got
+    config.write_text(json.dumps({"discord": {"enabled": True, "token": "t"}}), "utf-8")
+    got = checks(launch.preflight(cfg, None, None, None, None, [], [], [], deep=True))
+    assert got["speech_python imports"] == ("ok", "all importable")
+    if os.name == "nt":
+        assert got["speech_python discord.py"] == ("warn", (
+            f'not installed in {python}, so Discord stays off, and Update_OpenAmika.bat installs it into envs\\speech '
+            f'only: run "{python}" -m pip install -r messengers\\requirements.txt' if own
+            else "not installed, so Discord stays off: stop OpenAmika and run Update_OpenAmika.bat"))
+    else:                               # the path as it is written from her folder (launch.shown), quoted for the shell
+        assert got["speech_python discord.py"] == ("warn", (
+            "not installed in own-env/bin/python, so Discord stays off, and ./update_openamika.sh installs it into "
+            "envs/speech only: run own-env/bin/python -m pip install -r messengers/requirements.txt" if own
+            else "not installed, so Discord stays off: stop OpenAmika and run ./update_openamika.sh"))
+
+
+def test_the_discord_py_row_names_the_update_and_the_paths_of_each_system(fresh, monkeypatch):
+    """Windows keeps its words (Update_OpenAmika.bat, backslashes); Linux is told ./update_openamika.sh, as the README
+    and main's launcher tell it (SETUP_CORE, STOP_STACK)."""
+    monkeypatch.setattr(launch, "ROOT", fresh)
+    ours = fresh / "envs" / "speech" / "bin" / "python"
+    ours.parent.mkdir(parents=True)
+    ours.write_bytes(b"")
+    assert launch.discord_missing_row(ours, system="posix") == (
+        "not installed, so Discord stays off: stop OpenAmika and run ./update_openamika.sh")
+    windows = fresh / "envs" / "speech" / "Scripts" / "python.exe"
+    windows.parent.mkdir(parents=True)
+    windows.write_bytes(b"")
+    assert launch.discord_missing_row(windows, system="nt") == (
+        "not installed, so Discord stays off: stop OpenAmika and run Update_OpenAmika.bat")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a venv's bin/python as Linux makes it: a link out of envs/speech")
+def test_on_linux_the_speech_venvs_own_python_is_the_install_s_although_it_links_outside(fresh, monkeypatch):
+    """python -m venv on Linux makes envs/speech/bin/python a link to the Python it was made from. Resolved whole,
+    that path leaves envs/speech, and an install of the setup's own was told the pip line of an install on
+    environments of its own: only the folders the link is in are resolved."""
+    monkeypatch.setattr(launch, "ROOT", fresh)
+    link = fresh / "envs" / "speech" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    assert launch.discord_missing_row(str(link)) == (
+        "not installed, so Discord stays off: stop OpenAmika and run ./update_openamika.sh")
+    own = fresh / "my envs" / "speech" / "bin" / "python"           # a speech_python of the person's own, in her folder
+    own.parent.mkdir(parents=True)
+    own.symlink_to(sys.executable)
+    assert launch.discord_missing_row(str(own)) == (
+        "not installed in my envs/speech/bin/python, so Discord stays off, and ./update_openamika.sh installs it into "
+        "envs/speech only: run 'my envs/speech/bin/python' -m pip install -r messengers/requirements.txt")

@@ -420,6 +420,8 @@ code, .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: .86e
   font-size: 11px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase;
   color: var(--muted);
 }
+/* a value inside a label (the last characters of a saved token, a count) is shown as it is: a token is case-sensitive */
+.field > label .mono { text-transform: none; letter-spacing: normal; }
 input[type="text"], input[type="number"], input[type="password"], textarea, select {
   font-family: var(--font-body); font-size: 15px; color: var(--pearl);
   background: rgba(216, 180, 226, .07);
@@ -763,6 +765,82 @@ html.pet .pet-bar .power-btn svg { width: 18px; height: 18px; }
 .health-row .name { min-width: 120px; color: var(--pearl); font-weight: 500; letter-spacing: .03em; }
 .health-row .meta { color: var(--faint); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 
+/* the Text her card (Setup): parts, setting rows, channel lists, the channel editor. One row pattern: a name on the
+   left edge, its switch, number or short select at the right edge, at most one hint under it; a box for typing under
+   its label at full width. On a phone one left and one right edge, on a desktop two columns. */
+.msg-card p, .msg-sheet p { margin: 0; }
+.msg-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.msg-grid { display: grid; column-gap: 32px; margin-top: 16px; }
+@media (min-width: 900px) { .msg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.msg-part { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px 0 20px; border-top: 1px solid var(--line); }
+.msg-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.msg-head { display: flex; align-items: center; gap: 10px; min-height: 26px; }
+.tech-card .msg-head h3 { margin: 0; }
+.msg-head .switch { margin-left: auto; }
+.msg-head + .msg-state { margin-top: -10px; }
+.msg-state { overflow-wrap: anywhere; }      /* a state line may name a Python's path */
+#msgAlert { margin-top: 10px; }              /* the alert is its own line, apart from the card's opening words */
+.msg-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.msg-item.msg-sep { border-top: 1px solid var(--line); padding-top: 14px; }
+.msg-set { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+label.msg-set { cursor: pointer; }
+.msg-name { font-size: 15px; font-weight: 600; color: var(--pearl); line-height: 1.3; }
+.msg-set > input[type="number"] { width: 96px; flex: none; text-align: right; }
+.msg-set > select { width: min(260px, 60%); flex: none; }
+.msg-boxrow { display: flex; gap: 10px; align-items: stretch; }
+.msg-boxrow > input, .msg-boxrow > select { flex: 1; min-width: 0; }
+.msg-boxrow > .btn { flex: none; }
+.msg-label, details.msg-more > summary {
+  font-size: 11px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: var(--muted);
+}
+.card-hint.msg-warn, .msg-card .msg-warn, .msg-sheet .msg-warn { color: var(--warn); }
+.card-hint.msg-error { color: #f0b3b3; }
+.msg-card [aria-invalid="true"], .msg-sheet [aria-invalid="true"] { border-color: rgba(224, 86, 86, .75); }
+.msg-list { display: flex; flex-direction: column; border-top: 1px solid rgba(245, 235, 228, .06); }
+.msg-row { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 8px; border-bottom: 1px solid rgba(245, 235, 228, .06); }
+/* a row's head on one line: the channel's name whole while it fits (the server's name gives way first), then cut */
+.msg-chan {
+  display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; column-gap: 8px;
+  width: 100%; min-height: 38px; padding: 0; margin: 0;
+  background: none; border: 0; color: var(--pearl); font-family: var(--font-body); font-size: 15px; font-weight: 600;
+  text-align: left; cursor: pointer;
+}
+.msg-chan .msg-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-chan .msg-where { color: var(--faint); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.msg-chan::after { content: "\203A"; padding-left: 8px; color: var(--primary); font-size: 18px; }
+.msg-chan.msg-server { cursor: default; }
+.msg-chan.msg-server::after { content: none; }
+.msg-row > .btn, .msg-item > .btn, .field > .btn { align-self: flex-start; }
+details.msg-more > summary { cursor: pointer; list-style: none; padding: 6px 0; }
+details.msg-more > summary::-webkit-details-marker { display: none; }
+details.msg-more > summary::before { content: "\25B8  "; color: var(--primary); }
+details.msg-more[open] > summary::before { content: "\25BE  "; }
+.msg-more-body { display: flex; flex-direction: column; gap: 14px; padding-top: 10px; }
+.msg-save { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 18px; border-top: 1px solid var(--line); }
+.switch input:focus-visible + .track { outline: 2px solid rgba(216, 180, 226, .7); outline-offset: 2px; }
+.msg-chan:focus-visible, details.msg-more > summary:focus-visible { outline: 2px solid rgba(216, 180, 226, .7); outline-offset: 2px; border-radius: 6px; }
+/* 560 px on a desktop: narrower than the shared dialog (dialog.oa-consent, further down, which would win over a
+   selector of one class) */
+dialog.oa-consent.msg-sheet { width: min(560px, calc(100vw - 32px)); }
+.msg-sheet h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-sheet h2 .msg-id { font-family: Consolas, "Cascadia Mono", monospace; font-size: .72em; letter-spacing: 0; }
+/* the editor is a column: its title, a body that scrolls, then its error and its actions, which never scroll and never
+   lie over a row. The body's 4px/6px of padding, taken back by its margin, keeps a focus ring at its edges in view. */
+dialog.msg-sheet[open] { overflow: hidden; }
+.msg-sheet > * { flex-shrink: 0; }
+.msg-sheet > .msg-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  margin: -4px -6px; padding: 4px 6px; }
+.msg-sheet-body { display: flex; flex-direction: column; gap: 14px; }
+.msg-sheet .oa-consent-actions { padding-top: 12px; border-top: 1px solid var(--line); }
+.msg-sheet .oa-consent-actions > .danger { margin-right: auto; }
+@media (max-width: 600px) {
+  .msg-set.wide { flex-direction: column; align-items: stretch; gap: 6px; }
+  .msg-set.wide > select { width: 100%; }
+  .msg-card .btn.small, .msg-sheet .btn.small { min-height: 38px; }
+  .msg-sheet .oa-consent-actions { gap: 8px; flex-wrap: nowrap; }
+  .msg-sheet .oa-consent-actions > .btn { padding: 6px 14px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; min-height: 38px; }
+}
+
 .role-grid { display: grid; gap: 12px; }
 @media (min-width: 760px) { .role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
@@ -881,6 +959,14 @@ dialog.oa-consent::backdrop { background: rgba(10, 5, 14, .74); backdrop-filter:
 
 .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
 .form-row .field { flex: 1; min-width: 150px; }
+.form-row > .side-hint { flex: 2 1 0%; }           /* a hint beside its control; on a phone under it, at full width */
+.form-row > .side-hint.under { flex: 1 1 100%; }   /* one under its control on every width, at the card's left edge */
+@media (max-width: 600px) {
+  .form-row > .side-hint { flex: 1 1 100%; }
+  /* a card whose rows stack on a phone: each box at full width, so the 390 px phone reads as the 375 and 360 px ones
+     (two boxes of 150 px fit side by side only there) and an 18-digit id is not cut at the box's edge */
+  .stack-sm .form-row > .field { flex-basis: 100% !important; }
+}
 
 details.oa-details { border: 1px solid var(--line); border-radius: 12px; padding: 0; margin-top: 10px; }
 details.oa-details > summary {

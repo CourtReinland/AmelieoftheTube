@@ -102,13 +102,21 @@
     document.body.append(el);
   }
 
+  // the toast's region is on the page, empty, before the first toast: a screen reader reads out a change to a live
+  // region it already knows, so a region made and filled at once would leave a page's first toast unread
   let toastEl = null, toastTimer = null;
-  function toast(message, isError) {
+  function toastRegion() {
     if (!toastEl) {
       toastEl = document.createElement("div");
       toastEl.className = "oa-toast";
+      toastEl.setAttribute("role", "status");     // read out by a screen reader, on every page
       document.body.append(toastEl);
     }
+    return toastEl;
+  }
+  if (document.body) toastRegion(); else document.addEventListener("DOMContentLoaded", toastRegion);
+  function toast(message, isError) {
+    toastRegion();
     // in true fullscreen only the fullscreen element is drawn: the toast has to live inside it to be seen
     const host = document.fullscreenElement || document.body;
     if (toastEl.parentNode !== host) host.append(toastEl);
