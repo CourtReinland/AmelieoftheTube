@@ -4824,9 +4824,10 @@ async def ws_dialog(ws: WebSocket):
 
 
 # ── her desktop pet window, from the Use page ("Desktop pet", "Bring her back here") ─────────────────────────────
-# pet_window.py does the work: the window's process, its two Windows events, the one small install. The window opens
-# on the desktop of the PC that runs OpenAmika, so these routes answer that PC only (pet_window.is_local): a phone on
-# the Tailscale address, a tunnel, or a web page that points a name of its own at 127.0.0.1 gets no button and a 403.
+# pet_window.py does the work: the window's process, its two Windows events (Linux: sockets), its install. The window
+# opens on the desktop of the PC that runs OpenAmika, so these routes answer that PC only (pet_window.is_local): a
+# phone on the Tailscale address, a tunnel, or a web page that points a name of its own at 127.0.0.1 gets no button
+# and a 403.
 # What can go wrong for the owner (not installed, the window closed again) answers 200 with {ok: false, code, reason}.
 _pet_busy = False
 _PET_BUSY = {"ok": False, "code": "busy", "reason": "A service control is in progress. Try again in a moment."}
@@ -4869,11 +4870,19 @@ async def pet_state(request: Request):
     """What the Use page's "Desktop pet" button needs. session: who holds her dialog session now ("pet", "page")."""
     client = getattr(request, "client", None)
     local = pet_window.is_local(getattr(client, "host", None), request.headers)
-    if os.name != "nt" or not local:
-        return {"supported": os.name == "nt", "local": local}
-    return {"supported": True, "local": True, "running": pet_window.running(),
-            "installed": await asyncio.to_thread(pet_window.has_pywebview, pet_window.pet_python()),
-            "session": _dialog_owner if _dialog_active else None}
+    supported = pet_window.supported()
+    if not supported or not local:
+        return {"supported": supported, "local": local}
+    state = {"supported": True, "local": True, "running": pet_window.running(),
+             "installed": await asyncio.to_thread(pet_window.has_pywebview, pet_window.pet_python()),
+             "session": _dialog_owner if _dialog_active else None}
+    download_mb = pet_window.download_mb()
+    if download_mb:                              # Linux: the page's install prompt names Qt6 WebEngine's download
+        state["download_mb"] = download_mb
+    job = pet_window.install_state()             # Linux: the install that runs on (installing, install_mb, install_error)
+    if job:
+        state.update(job)
+    return state
 
 
 @app.post("/api/pet/open")
@@ -4939,7 +4948,9 @@ async def pet_close(request: Request):
 
 @app.post("/api/pet/install")
 async def pet_install(request: Request):
-    """The one small install her desktop window needs: pywebview, into the Python that opens the window."""
+    """The install her desktop window needs, into the Python that opens the window: pywebview on Windows, answered
+    when pip is done; pywebview and Qt6 WebEngine on Linux (pet_window.download_mb()), answered at once with
+    {"ok": true, "installing": true} while pip runs on, which GET /api/pet then follows."""
     global _pet_busy
     _pet_guard(request, "install-pet")
     await _pet_json(request)
@@ -4947,6 +4958,8 @@ async def pet_install(request: Request):
         return dict(_PET_BUSY)
     _pet_busy = True
     try:
+        if pet_window.installs_in_background():
+            return await asyncio.to_thread(pet_window.install_start)
         return await asyncio.to_thread(pet_window.install)
     finally:
         _pet_busy = False

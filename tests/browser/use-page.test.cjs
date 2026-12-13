@@ -54,7 +54,8 @@ async function open(t, viewport = { width: 1440, height: 900 }, deviceScaleFacto
     };
     return route.fulfill({ json: fixtures[p] || {} });
   });
-  await page.addInitScript(({ host, handover, mediaDevices, savedDevices, outputFailure, inputFailure }) => {
+  await page.addInitScript(({ host, handover, mediaDevices, savedDevices, outputFailure, inputFailure, platform,
+    startMove }) => {
     window.fixture = { sockets: [], streams: [], requests: [], pending: [], holdMedia: false, denyMedia: false };
     for (const [kind, id] of Object.entries(savedDevices || {})) localStorage.setItem('openamika-' + kind + 'Device', id);
     if (mediaDevices) {
@@ -71,6 +72,11 @@ async function open(t, viewport = { width: 1440, height: 900 }, deviceScaleFacto
       fixture.hostCalls = [];
       window.pywebview = { api: Object.fromEntries(['zoom', 'full_page', 'close'].map(name =>
         [name, (...args) => { fixture.hostCalls.push([name, ...args]); return Promise.resolve(); }])) };
+      if (platform) window.pywebview.platform = platform;           // pywebview's own: edgechromium, qtwebengine
+      if (startMove !== undefined) {                                // pet.py PetApiLinux.start_move
+        fixture.startMove = startMove;
+        window.pywebview.api.start_move = async () => { fixture.hostCalls.push(['start_move']); return fixture.startMove; };
+      }
       if (handover) window.pywebview.api.handover = async () => {
         fixture.hostCalls.push(['handover']);
         const state = handover; handover = null; return state;
@@ -101,7 +107,8 @@ async function open(t, viewport = { width: 1440, height: 900 }, deviceScaleFacto
       return stream;
     };
   }, { host: !!options.host, handover: options.handover, mediaDevices: options.mediaDevices,
-    savedDevices: options.savedDevices, outputFailure: options.outputFailure, inputFailure: options.inputFailure });
+    savedDevices: options.savedDevices, outputFailure: options.outputFailure, inputFailure: options.inputFailure,
+    platform: options.platform, startMove: options.startMove });
   await page.goto('http://localhost:53999/use?' + (options.pet ? 'pet=1' : 'kiosk=1'));
   await page.waitForFunction(({ ready, pending }) => window.OA && window.OpenAmikaAvatar &&
     (pending ? !!fixture.avatarOptions : ready ? Array.isArray(fixture.busyHistory) && fixture.busyHistory.length
@@ -325,6 +332,56 @@ test('muted handoff asks after installation and ignores repeated confirmation du
   finish();
   await p.locator('#petAway').waitFor({ state: 'visible' });
   assert.equal(await p.locator('#voiceOutToggle').isChecked(), true);
+});
+
+test('the install prompt keeps its words on Windows and names the Linux download', async t => {
+  const cases = [
+    [{}, 'One small install first', 'Her desktop window needs pywebview. Install it into her brain environment to continue.'],
+    [{ download_mb: 220 }, 'A one-time download first', 'Her desktop window needs Qt6 WebEngine (pywebview and ' +
+      'PyQt6-WebEngine): about 220 MB from PyPI into her brain environment, once. It can take several minutes.'],
+  ];
+  for (const [extra, title, note] of cases) {
+    const p = await open(t, undefined, 1, true, { petInfo: { ...localPet, installed: false, ...extra } });
+    await p.locator('#fsBtn').click(); await p.locator('#petBtn').click();
+    await p.locator('#petSetup').waitFor({ state: 'visible' });
+    assert.equal(await p.locator('#petSetupTitle').textContent(), title);
+    assert.equal(await p.locator('#petSetup .note').textContent(), note);
+  }
+});
+
+test('on Linux the install answers at once and the page follows it until her window opens or it fails', async t => {
+  const linux = { ...localPet, installed: false, download_mb: 220 };
+  // joined: the page was loaded again while pip ran; Desktop pet then waits for that install
+  for (const outcome of ['installed', 'failed', 'joined']) {
+    const p = await open(t, undefined, 1, true, { petInfo: linux });
+    const ended = outcome === 'failed'
+      ? { ...linux, install_error: 'ERROR: No matching distribution found for PyQt6-WebEngine-Qt6' }
+      : { ...linux, installed: true };
+    let posted = outcome === 'joined', polls = 0, opened = 0;
+    const labels = [];
+    await p.route('**/api/pet', route => route.fulfill({ json: !posted ? linux
+      : ++polls <= 2 ? { ...linux, installing: true, install_mb: 88.6 } : ended }));
+    await p.route('**/api/pet/install', route => { posted = true; return route.fulfill({ json: { ok: true, installing: true } }); });
+    await p.route('**/api/pet/open', route => { opened++; return route.fulfill({ json: { ok: true } }); });
+    await p.exposeFunction('sawLabel', text => labels.push(text));
+    await p.evaluate(() => new MutationObserver(() => window.sawLabel(petInstallBtn.textContent))
+      .observe(petInstallBtn, { childList: true, characterData: true, subtree: true }));
+    await p.locator('#fsBtn').click(); await p.locator('#petBtn').click();
+    await p.locator('#petSetup').waitFor({ state: 'visible' });
+    if (outcome !== 'joined') await p.locator('#petInstallBtn').click();
+    await p.waitForFunction(() => petInstallBtn.textContent.startsWith('Installing'));
+    await p.waitForFunction(() => !petInstallBtn.disabled && petInstallBtn.textContent === 'Install and open',
+      null, { timeout: 15000 });
+    assert.ok(labels.includes('Installing… 89 MB'), labels.join(' | '));
+    if (outcome === 'failed') {
+      assert.equal(opened, 0);
+      assert.match(await p.locator('.oa-toast').textContent(), /No matching distribution found for PyQt6-WebEngine-Qt6/);
+      assert.equal(await p.locator('#petSetup').isVisible(), true);
+    } else {
+      await p.locator('#petAway').waitFor({ state: 'visible' });
+      assert.equal(opened, 1, outcome);
+    }
+  }
 });
 
 test('idle native handoff retains voice-output choice until power is switched on', async t => {
@@ -915,6 +972,39 @@ test('pet stage fills its window transparently and keeps only pet controls', asy
   await p.clock.install();
   await p.clock.fastForward(31 * 60 * 1000);
   assert.equal(await p.locator('#donate-modal').isHidden(), true, 'no donation overlay in the pet');
+});
+
+test('on Linux the desktop moves her window when she is dragged, and pywebview drags it where the desktop cannot', async t => {
+  // a listener on the body, as pywebview's own drag has: at each press it looks for the drag region
+  const pressOn = async page => {
+    await page.locator('#stageCanvas').hover({ position: { x: 100, y: 100 } });
+    await page.mouse.down(); await page.mouse.up();
+  };
+  const watchBody = page => page.evaluate(() => document.body.addEventListener('mousedown', () => {
+    fixture.dragRegion = !!document.querySelector('.pywebview-drag-region');
+  }));
+  const moves = page => page.evaluate(() => fixture.hostCalls.filter(c => c[0] === 'start_move').length);
+  // Windows (WebView2): pywebview's drag region, as before; nothing asks the desktop
+  const windows = await open(t, { width: 320, height: 560 }, 1, true,
+    { pet: true, host: true, platform: 'edgechromium', startMove: true });
+  await watchBody(windows); await pressOn(windows);
+  assert.equal(await windows.evaluate(() => fixture.dragRegion), true);
+  assert.equal(await moves(windows), 0);
+  // Linux (Qt WebEngine): the desktop moves her, and pywebview's drag leaves that press alone
+  const p = await open(t, { width: 320, height: 560 }, 1, true,
+    { pet: true, host: true, platform: 'qtwebengine', startMove: true });
+  await watchBody(p); await pressOn(p);
+  await p.waitForFunction(() => fixture.hostCalls.some(c => c[0] === 'start_move'));
+  assert.equal(await p.evaluate(() => fixture.dragRegion), false);
+  await p.locator('#stageCanvas').click({ button: 'right', position: { x: 100, y: 100 } });
+  assert.equal(await moves(p), 1, 'only the left button drags her');
+  // a desktop that says no (no window manager that moves windows): pywebview's drag from the next press on
+  await p.evaluate(() => { fixture.startMove = false; });
+  await pressOn(p);
+  await p.waitForFunction(() => document.getElementById('stageCanvas').classList.contains('pywebview-drag-region'));
+  await pressOn(p);
+  assert.equal(await p.evaluate(() => fixture.dragRegion), true);
+  assert.equal(await moves(p), 2);
 });
 
 test('pet window controls call the native bridge and mic capture remains visible until stopped', async t => {

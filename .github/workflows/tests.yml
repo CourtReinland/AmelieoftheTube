@@ -69,8 +69,8 @@ jobs:
         run: |
           command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
           shellcheck --version
-          shellcheck --severity=error start_openamika.sh stop_openamika.sh update_openamika.sh scripts/setup_linux.sh \
-            .github/linux-check/*.sh
+          shellcheck --severity=error start_openamika.sh start_openamika_pet.sh stop_openamika.sh update_openamika.sh \
+            scripts/setup_linux.sh scripts/pet_apparmor.sh .github/linux-check/*.sh
       - name: Offline test suite
         # On Windows the runner's default TEMP is an 8.3 short path (C:\Users\RUNNER~1\...); the memory store
         # resolves its folder to the long name, so the tests that compare backup paths need a temp folder without

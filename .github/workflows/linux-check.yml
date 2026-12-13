@@ -18,6 +18,19 @@ name: linux-check
 # her Live2D model and the paper doll too. Its logs are its artifact, and only what probe.py outgoing lets through is
 # uploaded: no model, voice or audio of hers (she stays on the runner), no file over 5 MB.
 #
+# Her desktop pet window has a job of its own on each of GitHub's Ubuntu runners themselves, 24.04 and 26.04
+# (.github/linux-check/pet.sh and pet_check.py; her Python as the README names it for that system: the system's 3.12
+# on 24.04, uv's 3.11 on 26.04): the Use page's install for real, her window under Xvfb with openbox and picom, its sockets (a 0700
+# folder; another user and root's "close" refused), Chromium's sandbox, always on top, no decorations, see-through
+# (screenshots), a drag, her microphone for her own page only (Chromium's fake devices), what her window sent replayed
+# through the gateway's guard (speech/local_guard.py), --close-with, a crashed window's leftovers, launch.py --pet's
+# row, Chromium stopping her window at its start (a stand-in) and the one start again without its sandbox, Ubuntu's
+# default restriction on unprivileged user namespaces without and with the AppArmor profiles README "On Linux" gives
+# her, also with Ubuntu's stricter setting for unconfined programs at 1 (a probe of a script under a profile of its
+# own first; both layers of Chromium's sandbox measured in /proc, the labels in attr/current, AppArmor's kernel log;
+# scripts/pet_apparmor.sh without its executable bit), and a kernel with no user namespaces at all
+# (user.max_user_namespaces = 0, set back afterwards). Its summary names what it cannot show.
+#
 # It runs every Monday, after a push to main that changes what it installs or starts (the paths below), from
 # Actions → linux-check → Run workflow, and for every push to a ci/linux-* branch (linux-check-ci.yml calls it there,
 # whatever the push changed, with voice: full for a branch whose name ends in -voice). A repository secret HF_TOKEN
@@ -55,6 +68,8 @@ on:
       - .env.example
       - brain/embed_server.py
       - vision/vlm_service.py
+      - pet.py
+      - speech/pet_window.py
       - '.github/linux-check/**'
       - .github/workflows/linux-check.yml
 
@@ -125,4 +140,35 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/linux-check-upload
+          if-no-files-found: warn
+
+  pet:
+    name: desktop pet (${{ matrix.name }} runner, Xvfb, no GPU)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04
+            runner: ubuntu-24.04
+            artifact: linux-check-pet
+          - name: Ubuntu 26.04
+            runner: ubuntu-26.04
+            artifact: linux-check-pet-ubuntu2604
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Her desktop pet window under a virtual X server
+        run: bash .github/linux-check/pet.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/pet-check"
+      - name: Summary
+        if: always()
+        run: cat "$RUNNER_TEMP/pet-check/summary.md" >>"$GITHUB_STEP_SUMMARY" || true
+      - name: Logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/pet-check
           if-no-files-found: warn

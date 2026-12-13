@@ -37,6 +37,22 @@
         '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
         () => { if (!host("close")) window.close(); }));
     stage.append(bar);
+    // Linux (Qt WebEngine): the desktop moves her window while the button is held (pet.py start_move: the window
+    // manager on X11, the compositor on Wayland, where a window may not move itself). This listener runs before
+    // pywebview's own, which looks for the drag region on the body afterwards: without the class, that one leaves
+    // this press alone. When the desktop says no, the drag region (Windows' way: pywebview moves the window from
+    // here) comes back for the next press.
+    let systemMove = true;
+    $("stageCanvas").addEventListener("mousedown", (e) => {
+      const bridge = window.pywebview, api = bridge && bridge.api;
+      if (!systemMove || e.button !== 0 || !api || bridge.platform !== "qtwebengine"
+          || typeof api.start_move !== "function") return;
+      const canvas = e.currentTarget;
+      canvas.classList.remove("pywebview-drag-region");
+      Promise.resolve(api.start_move()).then((moved) => moved === true, () => false).then((moved) => {
+        if (!moved) { systemMove = false; canvas.classList.add("pywebview-drag-region"); }
+      });
+    });
     let lastZoom = 0;
     stage.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -1041,8 +1057,21 @@ registerProcessor('pcm-pusher', PCMPusher);`;
     return true;
   }
 
+  // The install popover's words: use.html's own (Windows: pywebview, a few megabytes), or, when GET /api/pet names a
+  // download (Linux: Qt6 WebEngine, download_mb), what it costs.
+  const petSetupNote = $("petSetup").querySelector(".note");
+  const petSetupWords = [$("petSetupTitle").textContent, petSetupNote.textContent];
+  function petSetupText() {
+    const mb = Number(petInfo && petInfo.download_mb) || 0;
+    $("petSetupTitle").textContent = mb ? "A one-time download first" : petSetupWords[0];
+    petSetupNote.textContent = mb
+      ? `Her desktop window needs Qt6 WebEngine (pywebview and PyQt6-WebEngine): about ${mb} MB from PyPI into her ` +
+        "brain environment, once. It can take several minutes."
+      : petSetupWords[1];
+  }
+
   function showPetSetup(open) {
-    if (open) closePopovers();
+    if (open) { closePopovers(); petSetupText(); }
     $("petSetup").hidden = !open;
     if (open) $("petInstallBtn").focus();
     else if ($("petSetup").contains(document.activeElement)) $("fsBtn").focus();
@@ -1138,6 +1167,7 @@ registerProcessor('pcm-pusher', PCMPusher);`;
     try {
       const info = await refreshPet(true);
       if (!info || !petHere()) toast("Her desktop window is not available right now.", true);
+      else if (!info.installed && info.installing) { showPetSetup(true); await installAndOpen(); }  // Linux: it runs on
       else if (!info.installed) showPetSetup($("petSetup").hidden);      // a second click closes the popover again
       else await sendToDesktop();
     } finally {
@@ -1155,9 +1185,30 @@ registerProcessor('pcm-pusher', PCMPusher);`;
     try { await sendToDesktop(true); }
     finally { petWorking = false; $("petVoiceYes").disabled = false; }
   });
-  $("petInstallBtn").addEventListener("click", async () => {
-    if (petWorking) return;
-    petWorking = true;
+  // Linux: POST /api/pet/install answers at once and pip runs on in the server (about 220 MB can take longer than a
+  // browser waits for one answer); GET /api/pet says how far it is (install_mb) and how it ended (install_error)
+  async function petInstallEnded(button) {
+    let misses = 0;
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      let info = null;
+      try { info = await getJSON("/api/pet"); } catch (_) {}
+      if (!info) {
+        if (++misses >= 5) return { ok: false, reason: "OpenAmika stopped answering during the install." };
+        continue;
+      }
+      misses = 0;
+      applyPet(info);
+      if (info.installing) {
+        const mb = Math.round(Number(info.install_mb) || 0);
+        button.textContent = mb ? `Installing… ${mb} MB` : "Installing…";
+        continue;
+      }
+      return info.installed ? { ok: true } : { ok: false, reason: info.install_error || "The install did not work." };
+    }
+  }
+
+  async function installAndOpen() {
     const button = $("petInstallBtn"), label = button.textContent;
     button.disabled = true;
     button.textContent = "Installing…";
@@ -1165,13 +1216,19 @@ registerProcessor('pcm-pusher', PCMPusher);`;
       let result = null, failure = "";
       try { result = await postAction("/api/pet/install", "install-pet", {}); }
       catch (error) { failure = error.message; }
+      if (result && result.ok && result.installing) result = await petInstallEnded(button);
       if (result && result.ok) await sendToDesktop();
       else toast(failure || (result && result.reason) || "The install did not work.", true);
     } finally {
       button.disabled = false;
       button.textContent = label;
-      petWorking = false;
     }
+  }
+  $("petInstallBtn").addEventListener("click", async () => {
+    if (petWorking) return;
+    petWorking = true;
+    try { await installAndOpen(); }
+    finally { petWorking = false; }
   });
 
   $("petBackBtn").addEventListener("click", async () => {

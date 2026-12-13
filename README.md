@@ -159,14 +159,14 @@ setups without an NVIDIA card), and about 40 GB of free disk.
 
 [linux-check](.github/workflows/linux-check.yml) installs and runs her on a fresh Ubuntu 24.04, a fresh Ubuntu 26.04
 and a fresh Arch Linux, each in a container on GitHub's machines, which have no GPU: both setups with `--cpu`, a start,
-her brain, ears, memory and messengers answering, her pages, a stop, a closed terminal and an update. It runs every
-week and after each change to her setup; the linux-check badge at the top shows its last run. Her voice server is
-installed there without her voice (a person accepts its license), and her CUDA builds have not been tested on Linux
-yet.
+her brain, ears, memory and messengers answering, her pages, a stop, a closed terminal and an update. A job of its own
+installs her [desktop pet](#desktop-pet-mode) the way its button does and opens her window on a virtual screen on
+Ubuntu 24.04 and on Ubuntu 26.04 (no real desktop, no Wayland, no microphone). It runs every week and after each change to her setup; the
+linux-check badge at the top shows its last run. Her voice server is installed there without her voice (a person
+accepts its license), and her CUDA builds have not been tested on Linux yet.
 
-> **Windows-only: desktop pet mode (`pet.py`, it uses Edge WebView2), `Tailscale_Serve_OpenAmika.bat` and the smart
-> home's `IoT\Setup_IoT_admin.bat`.** On Linux, use her browser page at **http://localhost:53000**; for your phone,
-> run `tailscale serve --bg --https=8447 http://127.0.0.1:53000` yourself (what the .bat does).
+> **Windows-only: `Tailscale_Serve_OpenAmika.bat` and the smart home's `IoT\Setup_IoT_admin.bat`.** For your phone
+> on Linux, run `tailscale serve --bg --https=8447 http://127.0.0.1:53000` yourself (what the .bat does).
 
 **1. Install Git and Python 3.11** (3.12 works too; 3.13+ does not, because her voice server pins `numpy 1.26.4`):
 
@@ -192,9 +192,14 @@ setups download about 16 GB (~11 GB core + ~5.5 GB voice and models).
 
 ```bash
 ./start_openamika.sh                         # starts her; opens http://localhost:53000 (then STEP 7 for your OpenRouter key)
+./start_openamika_pet.sh                     # starts her in Desktop pet mode (launch.py --pet; see Desktop pet mode below)
 ./stop_openamika.sh                          # stops this folder's running instance
 envs/brain/bin/python launch.py --check      # checks everything without starting
 ```
+
+For [Desktop pet mode](#desktop-pet-mode) on Linux, choose **Desktop pet** on the Use page (**Install and open**
+installs Qt6 WebEngine from `brain/requirements-pet.txt` into `envs/brain`), or run
+`envs/brain/bin/python -m pip install -r brain/requirements-pet.txt` once before `./start_openamika_pet.sh`.
 
 To update her later: [Updating her](#updating-her-keeps-her-memory).
 
@@ -424,18 +429,22 @@ send it privately. Using an AI coding agent? Point it at [README_IF_YOU_ARE_AI_A
   there, her helpers cannot be set up, tested or started (do that on this PC); everything else her pages offer can be
   done from it, including accepting the smart-home safety statement and approving a helper's request, either of
   which can start a helper already set up on this PC.
-- **Desktop pet** (Windows only): she stands on your desktop by herself, always on top of your other windows. Press
-  **Desktop pet** on the Use page ([below](#desktop-pet-mode)).
+- **Desktop pet** (Windows and Linux): she stands on your desktop by herself, always on top of your other windows (on
+  Sway or Hyprland, with a window rule: [On Linux](#desktop-pet-mode) below). Press **Desktop pet** on the Use page
+  ([below](#desktop-pet-mode)).
 
 ## Desktop pet mode
 
 She can also stand on your desktop by herself: a see-through window with only her in it, on top of your other
-programs, with her voice, lip-sync and expressions as on the Use page. Windows only (uses Microsoft Edge WebView2;
-on Linux, use her browser page at http://localhost:53000).
+programs, with her voice, lip-sync and expressions as on the Use page. Works on Windows (Microsoft Edge WebView2) and
+Linux (Qt6 WebEngine via `brain/requirements-pet.txt`, in a graphical X11 or Wayland session: **On Linux** below).
 
 **From the Use page (the easy way):** open the expand menu at the top-right of her stage and choose **Desktop pet**.
 
-1. The first time, the page asks for one small install (pywebview, a few megabytes). Press **Install and open**.
+1. The first time, the page asks for one install (`brain/requirements-pet.txt`): on Windows pywebview, a few
+   megabytes; on Linux pywebview and Qt6 WebEngine, a one-time download of about 220 MB from PyPI that can take
+   several minutes (the button counts the megabytes, and reloading the page meanwhile does not stop it). Press
+   **Install and open**.
 2. Her window opens on your desktop and the conversation goes with her: if she was on, she is on there; if your
    microphone was on, it is on there.
 3. The page now says *Amika is on your desktop*. Press **Bring her back here** and she is on the page again.
@@ -454,19 +463,25 @@ selection itself stays saved. If her desktop window cannot find a named device, 
 and the browser session is restored. System default stays System default. The webcam switches off after a
 successful move; bring her back and enable it again when you want to use it. Pet controls keep their softer styling.
 
-**Straight to the desktop:** double-click `Start_OpenAmika_Pet.bat` instead of `Start_OpenAmika.bat` (or run
-`launch.py --pet`): when she is ready, her window opens instead of the browser page. This way does not install
-anything by itself. Without the install the page opens in your browser as usual, and its **Desktop pet** button
-does the install; or do it by hand, once:
+**Straight to the desktop:** double-click `Start_OpenAmika_Pet.bat` instead of `Start_OpenAmika.bat` on Windows, or run
+`./start_openamika_pet.sh` on Linux (both run `launch.py --pet`): when she is ready, her window opens instead of the
+browser page. This way does not install anything by itself. Without the install the page opens in your browser as
+usual, and its **Desktop pet** button does the install; or do it by hand, once:
 
 ```powershell
-envs\brain\Scripts\python.exe -m pip install -r brain\requirements-pet.txt
+envs\brain\Scripts\python.exe -m pip install -r brain\requirements-pet.txt   # Windows
+```
+
+```bash
+envs/brain/bin/python -m pip install -r brain/requirements-pet.txt           # Linux
 ```
 
 Hover over her for a small bar: power, microphone, the full page, close. Click the microphone and talk as usual.
 Drag her to move the window; the mouse wheel over her makes her bigger or smaller; she comes back where you left
-her. Closing her window does not stop her: the **Desktop pet** button (or `envs\brain\Scripts\python.exe pet.py`)
-opens it again, `Stop_OpenAmika.bat` stops everything.
+her (on Sway or Hyprland, where the compositor places her: **On Linux** below). Closing her window does not stop her:
+the **Desktop pet** button (or
+`envs\brain\Scripts\python.exe pet.py`, Linux: `envs/brain/bin/python pet.py`) opens it again; `Stop_OpenAmika.bat`
+(Linux: `./stop_openamika.sh`) stops everything.
 
 - One conversation at a time: while she is on your desktop, the page waits for her. **Bring her back here** on the
   page, or the full-page button on her window, moves her back.
@@ -474,6 +489,43 @@ opens it again, `Stop_OpenAmika.bat` stops everything.
 - Meet her on the full page first: the first-run wizard, the camera, the background photo and her helpers' paper
   doll are there.
 - The see-through corners of her window still take your clicks: keep it snug around her.
+
+**On Linux:**
+
+- Qt6 WebEngine's wheels need glibc 2.34 or newer (Ubuntu 22.04 or later, Debian 12, a current Arch Linux; 2.39 on
+  aarch64): on an older system **Install and open** says so instead of installing. On X11, or under XWayland, Qt 6
+  also needs the `xcb-cursor` library: `sudo apt install libxcb-cursor0` (Arch: `sudo pacman -S xcb-util-cursor`).
+  When her window does not open, `logs/pet.log` names what was missing.
+- Chromium's sandbox keeps her page in two layers: a seccomp filter, and namespaces of its own. Once her page is
+  up, `logs/pet.log` says which of them her window has. On Ubuntu 23.10 and later (24.04 LTS and 26.04 LTS too) a
+  program may make those namespaces only under an AppArmor profile of its own, and the Qt WebEngine that pip
+  installs has none: her window then keeps the seccomp filter without the namespace layer. To give it both, install
+  the profiles for her window once, from this folder, and open her window again:
+
+  ```bash
+  envs/brain/bin/python pet.py --apparmor-profile | sudo tee /etc/apparmor.d/openamika-pet
+  sudo apparmor_parser -r /etc/apparmor.d/openamika-pet
+  ```
+
+  Her window then has both layers, on Ubuntu 26.04 too, and `logs/pet.log` says which it has. The profiles name
+  this folder's `scripts/pet_apparmor.sh`, which `pet.py` runs itself through when it starts, and the Qt WebEngine
+  in its `envs/brain`: run both lines again after you move the folder or make `envs/brain` anew. Both files belong
+  to your user, so any of your programs can run through them and make user namespaces: for your user, Ubuntu's
+  restriction no longer holds. To take the profiles away again:
+  `sudo apparmor_parser -R /etc/apparmor.d/openamika-pet && sudo rm /etc/apparmor.d/openamika-pet`. Should Chromium
+  stop her window at its start because it finds no sandbox it can use, the **Desktop pet** button and
+  `./start_openamika_pet.sh` start her once more without it, and `logs/pet.log` says that too.
+- On X11 her see-through window needs a compositor; GNOME, KDE Plasma, Xfce and Cinnamon run one by default. Without
+  one she shows in a black box, and `logs/pet.log` says so.
+- On GNOME's and KDE Plasma's Wayland session (Ubuntu's and Fedora's default), an app may not place its own window or
+  keep it above the others, so her window runs through XWayland there, where it does both as on X11 (`logs/pet.log`
+  says so; with fractional scaling an XWayland window can look a little soft). To keep it native, start her with
+  `QT_QPA_PLATFORM=wayland ./start_openamika_pet.sh` (or `QT_QPA_PLATFORM=wayland ./start_openamika.sh` for the
+  **Desktop pet** button): then she opens where the desktop puts her and is not kept on top unless you ask its window
+  menu (GNOME: Alt+Space → Always on Top; KDE Plasma: Alt+F3 → More Actions → Keep Above Others). Dragging her
+  moves her either way: her window asks the desktop to move it.
+- On Hyprland or Sway, the compositor's rules decide floating and pinning: add a window rule matching the title
+  `OpenAmika` to keep her floating and pinned across workspaces.
 
 ## Her helpers: Hermes and nanoMuse
 

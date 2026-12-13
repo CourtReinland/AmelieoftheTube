@@ -308,6 +308,66 @@ def test_poll_clears_process_group_on_early_exit(checkout):
     assert svc.process_start is None
 
 
+def _gone(pid, timeout=5.0):
+    """True once process `pid` has ended (no /proc entry, or a zombie its new parent has not reaped yet)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        current = launch.proc_stat(launch.PROC / str(pid))
+        if current is None or current['state'] == b'Z':
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+@linux_only
+@pytest.mark.parametrize('how', ['closes by itself', 'stopped with the rest'])
+def test_the_pet_window_row_takes_what_her_window_started_with_it(checkout, tmp_path, how):
+    """launch.py --pet: PetWindow starts pet.py in a process group of its own. Whether her window closes by itself
+    (the row turns grey) or is stopped with the rest, nothing it started is left behind: Qt WebEngine's helper
+    processes, played here by a grandchild that would sleep on."""
+    stub, pidfile = tmp_path / 'pet_stub.py', tmp_path / 'helper.pid'
+    stub.write_text(
+        'import subprocess, sys, time\n'
+        'from pathlib import Path\n'
+        'helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])\n'
+        'Path(sys.argv[1] + ".tmp").write_text(str(helper.pid))\n'
+        'Path(sys.argv[1] + ".tmp").rename(sys.argv[1])\n'
+        'if sys.argv[2] == "closes by itself":\n'
+        '    sys.exit(0)\n'
+        'time.sleep(120)\n', 'utf-8')
+    window = launch.PetWindow('http://localhost:53999')
+    window.cmd = [sys.executable, str(stub), str(pidfile), how]
+    window.start()
+    try:
+        assert window.state == 'starting'
+        assert window.process_group == window.proc.pid
+        deadline = time.monotonic() + 10
+        while not pidfile.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        helper = int(pidfile.read_text())
+        if how == 'closes by itself':
+            window.proc.wait(timeout=10)
+            window.poll()
+            assert window.state == 'off'
+            assert 'she keeps running' in window.detail
+        else:
+            window.poll()
+            assert window.state == 'up'
+            window.stop()
+            assert window.proc.poll() is not None
+        assert window.process_group is None
+        assert _gone(helper), f'her window\'s helper {helper} is still running'
+    finally:
+        if window.proc is not None and window.proc.poll() is None:
+            window.proc.kill()
+        if pidfile.exists():
+            try:
+                os.kill(int(pidfile.read_text()), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+
+
 @linux_only
 def test_ignored_sighup_is_preserved_by_launcher(checkout):
     brain = _setup_launcher_checkout(checkout)
@@ -399,6 +459,32 @@ def test_stop_and_is_running_stop_launcher_and_isolate_other_checkout(checkout):
         after = subprocess.run([sys.executable, '-B', str(checkout / 'launch.py'), '--is-running'],
                                cwd=checkout, capture_output=True, text=True, timeout=15)
         assert after.returncode == 0
+
+
+def test_her_window_is_found_on_its_way_under_her_apparmor_profile(checkout):
+    """On Linux pet.py may execute scripts/pet_apparmor.sh with its own command line for her AppArmor profile (pet.py
+    through_script): for a moment her window's process is /bin/sh running that script ("sh <her folder>/scripts/
+    pet_apparmor.sh <python> -X utf8 <her folder>/pet.py <arguments>", /proc/<pid>/exe the shell), then that Python
+    with the same command line, its first word sys.executable. The pid and start time stay. --stop, --is-running and
+    a new start's cleanup find her window in each; another folder's script, or the script running no Python, is not
+    hers."""
+    script = checkout / 'pet.py'
+    python = str(checkout / 'envs' / 'brain' / 'bin' / 'python')
+    wrapper = str(checkout / 'scripts' / 'pet_apparmor.sh')
+    button = [python, '-X', 'utf8', str(script), '--url', 'http://localhost:53000', '--close-with', '4242']
+    for exe, argv in (('/usr/bin/python3.12', button),                                # the button's, before and after
+                      ('/usr/bin/dash', ['/bin/sh', wrapper, *button]),                # on the way
+                      ('/usr/bin/dash', ['/bin/sh', wrapper, python, 'pet.py', '--url', 'x']),   # by hand, her folder
+                      ('/usr/bin/python3.12', [python, 'pet.py', '--url', 'x'])):
+        proc = {'pid': 4242, 'exe': exe, 'argv': argv, 'cwd': str(checkout), 'start': 7}
+        assert launch.linux_core_script(proc) == str(script.resolve()), argv
+        assert launch.linux_owned([proc]) == {4242: 'core'}, argv
+    other = str(checkout.parent / 'other' / 'scripts' / 'pet_apparmor.sh')
+    for argv in (['/bin/sh', other, *button], ['/bin/sh', wrapper, '/usr/bin/true', str(script)],
+                 ['/bin/sh', '-c', 'exec "$@"', 'sh', *button]):
+        proc = {'pid': 4242, 'exe': '/usr/bin/dash', 'argv': argv, 'cwd': str(checkout), 'start': 7}
+        assert launch.linux_core_script(proc) == '', argv
+        assert launch.linux_owned([proc]) == {}, argv
 
 
 @linux_only

@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ("scripts/setup_linux.sh", "start_openamika.sh", "stop_openamika.sh", "update_openamika.sh")
+SCRIPTS = ("scripts/setup_linux.sh", "start_openamika.sh", "start_openamika_pet.sh", "stop_openamika.sh",
+           "update_openamika.sh")
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux shell and /proc")
 
 
@@ -290,8 +291,33 @@ def test_the_scripts_find_her_folder_through_a_link_to_them(checkout, tmp_path):
 
     assert json.loads(through_link("start_openamika.sh", "--no-browser")) == [str(checkout / "launch.py"),
                                                                                ["--no-browser"]]
+    assert json.loads(through_link("start_openamika_pet.sh", "--no-browser")) == [str(checkout / "launch.py"),
+                                                                                   ["--pet", "--no-browser"]]
     assert json.loads(through_link("stop_openamika.sh", "--check")) == [str(checkout / "launch.py"), ["--is-running"]]
     assert through_link("setup_linux.sh", "--check").strip() == "checked"
+
+
+def test_start_pet_script_is_executable_lf_and_valid_bash():
+    script = ROOT / "start_openamika_pet.sh"
+    raw = script.read_bytes()
+    assert b"\r" not in raw, "start_openamika_pet.sh must use LF line endings"
+    assert os.access(script, os.X_OK), "start_openamika_pet.sh must be executable"
+    syntax = subprocess.run(["bash", "-n", str(script)], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            timeout=15)
+    assert syntax.returncode == 0, syntax.stderr
+
+
+@pytest.mark.parametrize("extra_args", [(), ("--check",), ("--no-browser", "--extra", "arg with spaces")])
+def test_start_pet_forwards_pet_flag_and_extra_args(checkout, tmp_path, extra_args):
+    (checkout / "launch.py").write_text(
+        "import json, os, sys\nprint(json.dumps([os.getcwd(), sys.argv[1:]]))\n", encoding="utf-8")
+    (checkout / "settings.json").write_text("{}", encoding="utf-8")
+    default = checkout / "envs/brain/bin/python"
+    default.parent.mkdir(parents=True)
+    default.symlink_to(sys.executable)
+    result = run(checkout, "start_openamika_pet.sh", *extra_args, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [str(checkout), ["--pet", *extra_args]]
 
 
 SLEEPER = """import signal, sys, time
@@ -609,6 +635,7 @@ exec "{sys.executable}" "$@"
 @pytest.mark.parametrize("script, args, code, said", [
     ("scripts/setup_linux.sh", ("--check",), 0, "checked"),
     ("start_openamika.sh", (), 1, "settings.json is missing"),
+    ("start_openamika_pet.sh", (), 1, "settings.json is missing"),
     ("stop_openamika.sh", ("--neither",), 2, "Usage: ./stop_openamika.sh [--check]"),
     ("update_openamika.sh", (), 2, "not a git clone"),
 ])
@@ -627,6 +654,7 @@ def test_a_script_started_with_sh_hands_over_to_bash(checkout, script, args, cod
 @pytest.mark.parametrize("script, args, code, said", [
     ("scripts/setup_linux.sh", ("--check",), 0, "checked, POSIXLY_CORRECT unset"),
     ("start_openamika.sh", (), 1, "settings.json is missing"),
+    ("start_openamika_pet.sh", (), 1, "settings.json is missing"),
     ("stop_openamika.sh", ("--neither",), 2, "Usage: ./stop_openamika.sh [--check]"),
     ("update_openamika.sh", (), 2, "not a git clone"),
 ])

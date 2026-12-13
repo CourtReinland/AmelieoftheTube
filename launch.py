@@ -76,6 +76,7 @@ PREFLIGHT = LOGS / 'preflight.json'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 CORE_SCRIPTS = ('launch.py', 'brain/webui.py', 'speech/api.py', 'brain/embed_server.py', 'vision/vlm_service.py',
                 'messengers/service.py', 'pet.py')
+PET_APPARMOR_SCRIPT = 'scripts/pet_apparmor.sh'  # Linux: pet.py's way under her AppArmor profile (APPARMOR_SCRIPT)
 PROC = Path('/proc')
 AGENT_HEALTH = {'hermes': ('HERMES_URL', '/health'), 'nanomuse': ('NANOMUSE_URL', '/api/health')}
 # the smart-home chain is several processes but one thing to the person: one row, one light
@@ -845,10 +846,21 @@ def messengers_port(cfg):
 
 
 def linux_core_script(proc):
-    """The Python script being executed, with relative argv resolved against the process's cwd."""
-    if not Path(proc.get('exe', '')).name.startswith('python'):
+    """The Python script being executed, with relative argv resolved against the process's cwd. Also for the moment in
+    which her pet window's process is /bin/sh running scripts/pet_apparmor.sh, which pet.py executes with its own
+    command line on its way under her AppArmor profile (pet.py through_script): "sh <her folder>/scripts/
+    pet_apparmor.sh <python> <its options> pet.py <arguments>" is that Python's command line until sh runs it."""
+    argv, exe = list(proc.get('argv', [])), proc.get('exe', '')
+    if len(argv) > 2 and argv[1].endswith(Path(PET_APPARMOR_SCRIPT).name):
+        try:
+            passing = (Path(proc.get('cwd', '')) / argv[1]).resolve() == ROOT.resolve() / PET_APPARMOR_SCRIPT
+        except (OSError, RuntimeError):
+            passing = False
+        if passing:
+            argv, exe = argv[2:], argv[2]
+    if not Path(exe).name.startswith('python'):
         return ''
-    args = iter(proc.get('argv', [])[1:])
+    args = iter(argv[1:])
     for arg in args:
         if arg == '--':
             arg = next(args, '')
@@ -2218,17 +2230,38 @@ class PageOpener:
 
 # ── her desktop pet (launch.py --pet) ────────────────────────────────────────────────────
 PET_REQUIREMENTS = os.path.join('brain', 'requirements-pet.txt')
+# Linux: what Chromium prints when it stops her window at its start for want of a sandbox it can use, and pet.log's
+# line before the row starts her once more without that sandbox (speech/pet_window.py SANDBOX_FAILED and
+# SANDBOX_RETRY: keep the two the same)
+PET_SANDBOX_FAILED = re.compile(r'No usable sandbox|FATAL:[^\]\n]*(?:zygote|sandbox|credentials)[^\]\n]*\]'
+                                r'|Check failed:[^\n]*(?:Credentials|NamespaceSandbox|MoveToNewUserNS)', re.I)
+PET_SANDBOX_RETRY = ('pet: Chromium stopped her window at its start: it found no sandbox it could use (its line '
+                     'above). So her window runs without that sandbox this time (QTWEBENGINE_DISABLE_SANDBOX=1, for '
+                     'this window only); README "On Linux" says what Chromium needs for it.')
+PET_SANDBOX_RETRY_HERE = sys.platform == 'linux'  # Qt WebEngine's Chromium; WebView2 on Windows is started once
 
 
 def pet_check():
     """(level, detail) of the 'pet window' pre-flight line: pet.py runs in this Python (the brain's) and needs pywebview
-    in it, on Windows. Without it the page opens in the browser as usual."""
-    if os.name != 'nt':
-        return 'err', 'her desktop pet window is Windows-only; the page opens in your browser instead'
-    if importlib.util.find_spec('webview') is None:
-        return 'err', (f'pywebview is not installed: {shown(sys.executable)} -m pip install -r {PET_REQUIREMENTS} '
-                       '(the page opens in your browser until then)')
-    return 'ok', 'pywebview found: her window opens when speech is up (pet.py)'
+    in it (plus Qt6 WebEngine on Linux). Without it the page opens in the browser as usual."""
+    if os.name == 'nt':
+        if importlib.util.find_spec('webview') is None:
+            return 'err', (f'pywebview is not installed: {shown(sys.executable)} -m pip install -r {PET_REQUIREMENTS} '
+                           '(the page opens in your browser until then)')
+        return 'ok', 'pywebview found: her window opens when speech is up (pet.py)'
+    if sys.platform == 'linux':
+        if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+            return 'err', 'no graphical session (DISPLAY or WAYLAND_DISPLAY); the page opens in your browser instead'
+        has_qt = (importlib.util.find_spec('qtpy') is not None
+                  and ((importlib.util.find_spec('PyQt6') is not None
+                        and importlib.util.find_spec('PyQt6.QtWebEngineWidgets') is not None)
+                       or (importlib.util.find_spec('PySide6') is not None
+                           and importlib.util.find_spec('PySide6.QtWebEngineWidgets') is not None)))
+        if importlib.util.find_spec('webview') is None or not has_qt:
+            return 'err', (f'pywebview / Qt6 WebEngine not installed: {shown(sys.executable)} -m pip install -r '
+                           f'{PET_REQUIREMENTS} (the page opens in your browser until then)')
+        return 'ok', 'pywebview + Qt6 WebEngine found: her window opens when speech is up (pet.py)'
+    return 'err', 'her desktop pet window is supported on Windows and Linux only; the page opens in your browser instead'
 
 
 class PetWindow(Service):
@@ -2239,6 +2272,8 @@ class PetWindow(Service):
         super().__init__('pet window', [sys.executable, '-X', 'utf8', ROOT / 'pet.py', '--url', url], kind='core',
                          log=LOGS / 'pet.log', url=url)
         self.detail = 'opens when speech is up'
+        self.log_from = 0                    # where this start's lines in pet.log begin
+        self.sandbox_retried = False
 
     def is_up(self):
         return self.proc is not None and self.proc.poll() is None
@@ -2246,9 +2281,50 @@ class PetWindow(Service):
     def open(self, _url=None):
         self.start()
 
+    def start(self):
+        if PET_SANDBOX_RETRY_HERE:
+            try:
+                self.log_from = self.log.stat().st_size
+            except OSError:
+                self.log_from = 0
+        super().start()
+
+    def start_without_sandbox(self, code):
+        """Linux: her window ended (exit code `code`) and its lines in pet.log since this start say that Chromium
+        stopped it for want of a sandbox it could use (PET_SANDBOX_FAILED), while that sandbox was on: start it once
+        more with QTWEBENGINE_DISABLE_SANDBOX=1, after PET_SANDBOX_RETRY in pet.log. True when it started again."""
+        if not PET_SANDBOX_RETRY_HERE or code == 0 or self.sandbox_retried:
+            return False
+        env = {**os.environ, **self.env}
+        if env.get('QTWEBENGINE_DISABLE_SANDBOX') or \
+                '--no-sandbox' in str(env.get('QTWEBENGINE_CHROMIUM_FLAGS') or '').split():
+            return False
+        try:
+            with open(self.log, 'rb') as handle:
+                handle.seek(self.log_from)
+                said = handle.read().decode('utf-8', 'replace')
+        except OSError:
+            return False
+        if not PET_SANDBOX_FAILED.search(said):
+            return False
+        self.sandbox_retried = True
+        self.env['QTWEBENGINE_DISABLE_SANDBOX'] = '1'
+        try:
+            with open(self.log, 'ab') as handle:
+                handle.write(f'{PET_SANDBOX_RETRY}\n'.encode('utf-8'))
+        except OSError:
+            pass
+        log(f"{self.name}: Chromium found no sandbox it could use; starting her window once more without it")
+        self.start()
+        return self.state == 'starting'
+
     def poll(self):
         if self.proc is not None and self.proc.poll() is not None and self.state in ('starting', 'up'):
             code = self.proc.returncode
+            if self.process_group is not None:
+                self.stop()
+            if self.start_without_sandbox(code):
+                return
             if code == 0:
                 self.state, self.detail = 'off', f'closed; she keeps running. Open it again: {shown(sys.executable)} pet.py'
             else:
@@ -2259,6 +2335,16 @@ class PetWindow(Service):
             log(f'{self.name}: up')
 
     def stop(self):
+        if self.process_group is not None:
+            kill_tree(self.process_group, group=True, start=self.process_start, proc=self.proc, timeout=5.0)
+            if self.proc is not None:
+                try:
+                    self.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    log(f'{self.name}: pid {self.proc.pid} did not exit after SIGKILL')
+            self.process_group = None
+            self.process_start = None
+            return
         if self.started_by_me and self.proc is not None and self.proc.poll() is None:
             kill_tree(self.proc.pid)         # with its WebView2 processes; its position is saved as it moves
 

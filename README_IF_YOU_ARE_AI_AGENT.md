@@ -112,7 +112,7 @@ the services in `settings.json` → `services` (her voice server; the smart-home
 accepted) and the agents in `config/tools.json` autostart entries (when its top-level `enabled` and the entry's
 `enabled` are true), in parallel; then the core one by one, each
 waiting for its health URL: embedder → brain → vision (when enabled) → speech → messengers. The browser opens when
-speech answers (with `--pet`, her desktop pet window instead, Windows only, §8.2). Ctrl+C (or `Stop_OpenAmika.bat` /
+speech answers (with `--pet`, her desktop pet window instead, Windows and Linux, §8.2). Ctrl+C (or `Stop_OpenAmika.bat` /
 `./stop_openamika.sh`) stops
 everything this launcher started. Every process binds 127.0.0.1.
 
@@ -124,7 +124,7 @@ everything this launcher started. Every process binds 127.0.0.1.
 | embedder | `brain/embed_server.py` | `envs/embed` (torch 2.10.0, sentence-transformers) | 8011 (`embedder.port`) | `GET /health` | – (BAAI/bge-m3, cut to 768 dims) |
 | vision (her eyes) | `vision/vlm_service.py` | `envs/vision` (torch 2.10.0 + torchvision 0.25.0, transformers) | 8014 (`vision.port`) | `GET /api/health` | speech (`ws://127.0.0.1:53000/ws/vlm_feed`); only when `vision.enabled` |
 | messengers | `messengers/service.py` | `envs/speech` | 5215 (`messengers_port`) | `GET /health` | the brain (Socket.IO), Discord / Telegram |
-| pet window (optional, Windows only: `launch.py --pet`, or the Use page's **Desktop pet** button) | `pet.py` (pywebview, Microsoft Edge WebView2) | `envs/brain` + `brain/requirements-pet.txt` | – | its process (`logs/pet.log`) | speech (`/use?pet=1`, `WS /ws/dialog`), §8.2 |
+| pet window (optional, Windows and Linux: `launch.py --pet`, or the Use page's **Desktop pet** button) | `pet.py` (pywebview: Microsoft Edge WebView2 on Windows, Qt6 WebEngine on Linux) | `envs/brain` + `brain/requirements-pet.txt` | – | its process (`logs/pet.log`) | speech (`/use?pet=1`, `WS /ws/dialog`), §8.2 |
 | her voice server | `vendor/tts-engine/main.py` (aiohttp + Socket.IO, GPT-SoVITS v2ProPlus) | `vendor/tts-engine/.venv` (torch 2.9.1, CUDA 12.8) | 8002 (`tts_url`, `services.tts`) | `GET /ping` (`503 loading` for ~20 s, then `ok`) | – |
 | Ollama (optional) | – | – | 11434 (`local_model_url`, Setup → Brain) | – | – |
 | mosquitto / zigbee2mqtt (optional, IoT) | `IoT/` | – | 1883 / 8080 | – | the `iot` MCP server (`servers/openamika-iot`) |
@@ -165,7 +165,7 @@ and the interactive map at `/flow`. Socket protocol: [brain/PROTOCOL.md](brain/P
 | `launch.py` | the launcher: grace cleanup of an earlier instance of this folder, a reserved port moved (`move_reserved_ports`), pre-flight (`--check`), start order, the one-console dashboard (a core row that is not up says why: `start_failure`), Ctrl+C stops all; `--wipe-memory [--force]`, `--diagnose`; writes `logs/preflight.json`, `logs/instance.json`, `logs/launcher.log`, `logs/diagnose-*.zip` (and `settings.json` when a port moved, the old one in `settings.json.bak`) |
 | `Update_OpenAmika.bat` (`scripts/update_openamika.ps1`) / `update_openamika.sh` | update a git clone in place (Windows / Linux): refuses while she runs, zips her memory and settings into `backups/update-<yyyyMMdd-HHmm>.zip`, `git stash` / `pull --ff-only` / `stash pop` (a conflict keeps the person's version), then the setups' checks and, when something changed, the setups (§5.7) |
 | `Start_OpenAmika.bat` / `Stop_OpenAmika.bat` (`Stop_OpenAmika.ps1`) and `start_openamika.sh` / `stop_openamika.sh` | start (reads `brain_python` from `settings.json`, fallback `envs/brain/bin/python` on Linux; Windows `.bat` sets `OPENAMIKA_PAUSE_ON_ERROR=1`, so a launcher that fails keeps its window open and names `logs\launcher.log`; Linux `./start_openamika.sh` sets `OPENAMIKA_PAUSE_ON_ERROR=0` and forwards args to `launch.py`) / stop exactly what this folder started (Windows: by script path, `logs/instance.json`, and a launcher that this folder's brain python runs as a relative `launch.py`; `.bat` ends with `pause`, so from a terminal without a console use `powershell -NoProfile -ExecutionPolicy Bypass -File Stop_OpenAmika.ps1`; Linux: `./stop_openamika.sh` delegates to `launch.py --stop`, and `--check` delegates to `launch.py --is-running`, exiting 0 when stopped, 1 when running, or 2 on error, run with the `brain_python` of `settings.json`, else `envs/brain/bin/python`, else any Python 3.9+, found with `scripts/setup_linux.sh`'s helpers (in a folder where that file is missing or damaged the stop says so and takes the first of `envs/brain/bin/python`, `python3` and `python` that is 3.9+; start and update stop there); each `.sh` finds its folder through a link to it, and started with `sh` (dash, or bash in POSIX mode) hands over to bash; on Linux `brain/.env` and `config/tools.json` are written readable by her user only, 0600) |
-| `pet.py`, `Start_OpenAmika_Pet.bat`, `brain/requirements-pet.txt`, `speech/pet_window.py` | her desktop pet window (Windows only, §8.2): `launch.py --pet` (what the `.bat` runs) opens it instead of the browser; the Use page's **Desktop pet** button opens it from the page (`speech/pet_window.py` is the gateway's side of that button: standard library only); the optional pywebview it needs |
+| `pet.py`, `Start_OpenAmika_Pet.bat`, `start_openamika_pet.sh`, `brain/requirements-pet.txt`, `speech/pet_window.py` | her desktop pet window (Windows and Linux, §8.2): `launch.py --pet` (what `Start_OpenAmika_Pet.bat` and `start_openamika_pet.sh` run) opens it instead of the browser; the Use page's **Desktop pet** button opens it from the page (`speech/pet_window.py` is the gateway's side of that button: standard library only, using named Windows events on Windows and Unix sockets in a 0700 folder of her user on Linux); `brain/requirements-pet.txt` lists the optional pywebview (and Qt6 WebEngine on Linux) packages it needs |
 | `Tailscale_Serve_OpenAmika.bat` | maps `https://<machine>.<tailnet>.ts.net:8447/` to the speech port with Tailscale Serve (`off` removes it); refuses to when `chat_port` is 8447 too, since the gateway answers her Tailscale name only on another port than its own (Windows only; on Linux run its `tailscale serve --bg --https=8447 http://127.0.0.1:53000` line yourself) |
 | `scripts/setup_windows.ps1` / `scripts/setup_linux.sh` | platform entry points: find Python 3.11, else 3.12 (`py -3.11`, `python3.11`, `python`, then 3.12 on Windows; on Linux, tries all 3.11 sources — `python3.11`, `python3`, `python`, `uv` (on PATH, else where uv's installer puts it: `$XDG_BIN_HOME`, `~/.local/bin`, `~/.cargo/bin`, which the terminal that ran the installer does not have on PATH yet), `pyenv`, `mise` — before falling back to 3.12, while `--check`/`--help`/`--python` work with any stdlib Python 3.9+ without needing ambient 3.11/3.12), pass the caller's folder and shell on (`OPENAMIKA_CALLER_DIR`, `OPENAMIKA_CALLER_SHELL`) and run `scripts/setup_core.py`; started from Windows Explorer, `setup_windows.ps1` waits for Enter |
 | `scripts/setup_core.py` | her brain, ears, memory and eyes: the optional Hugging Face token first, `envs/brain`, `envs/speech`, `envs/embed`, `envs/vision`, SenseVoiceSmall, bge-m3, Qwen3-VL-2B (or the models an existing `settings.json` names; their big weight files fetched resumably first), then `settings.json`, `brain/.env`; `--check`, `--cpu`, `--vision auto|on|off`, `--reinstall`, `--no-token-prompt` |
@@ -828,11 +828,12 @@ migrate_embeddings.py first`), with nothing written.
   `Copy-Item .env.example brain\.env`, point `brain_python`, `speech_python`, `embedder.python` and `vision.python` in
   `settings.json` at your environments, run `python scripts\download_sensevoice.py`, then `setup_tts.py` as above.
 - **Linux (Ubuntu / Arch)**: follows the same steps in §5.2–§5.7 (`./scripts/setup_linux.sh`, `envs/<name>/bin/python`,
-  `./start_openamika.sh`, `./stop_openamika.sh`, `./update_openamika.sh`). Windows-only: desktop pet mode (`pet.py`,
-  §8.2), `Tailscale_Serve_OpenAmika.bat` (on Linux run `tailscale serve --bg --https=8447 http://127.0.0.1:<chat_port>`
-  yourself) and the smart home's `IoT\Setup_IoT_admin.bat`; use the browser UI at `http://localhost:53000`. Her
-  helpers' autostart examples in `config/tools.example.json` are Windows paths, and Hermes keeps its key in
-  `~/.hermes/.env` on Linux (docs/TOOLS.md). `.github/workflows/linux-check.yml` checks her on a fresh Ubuntu 24.04
+  `./start_openamika.sh`, `./start_openamika_pet.sh`, `./stop_openamika.sh`, `./update_openamika.sh`). Desktop pet mode
+  (`pet.py`, §8.2) uses Qt6 WebEngine (`brain/requirements-pet.txt`) in a graphical X11 or Wayland session.
+  Windows-only: `Tailscale_Serve_OpenAmika.bat` (on Linux run `tailscale serve --bg --https=8447
+  http://127.0.0.1:<chat_port>` yourself) and the smart home's `IoT\Setup_IoT_admin.bat`. Her helpers' autostart
+  examples in `config/tools.example.json` are Windows paths, and Hermes keeps its key in `~/.hermes/.env` on Linux
+  (docs/TOOLS.md). `.github/workflows/linux-check.yml` checks her on a fresh Ubuntu 24.04
   (the README's apt line, Python 3.12), a fresh Ubuntu 26.04 (the README's apt line and uv's Python 3.11 from uv's
   own installer, with the system's newer `python3` on PATH) and a fresh Arch Linux (uv's Python 3.11), each in a
   container on GitHub's Ubuntu runner, which has no GPU, with no compiler: both setups with `--cpu` (and `sh
@@ -846,10 +847,58 @@ migrate_embeddings.py first`), with nothing written.
   each model's files) find her voice, her Live2D model and the paper doll, her voice server answers with her voice,
   and `/api/tts_say` has her say one English sentence through the running stack whose audio goes to `/api/v1/asr`,
   which must hear most of its words (her voice is sampled and a take can come out short, so up to three takes, each
-  told in the row). Only what `probe.py outgoing` lets through is uploaded: no model, voice or audio of
-  hers, no file over 5 MB. It runs every Monday, after a push to main that changes what it installs or starts, by
-  hand, and on a push to a `ci/linux-*` branch (`linux-check-ci.yml`); its badge in the README shows the last run on
-  main. The CUDA builds on Linux are untested.
+  told in the row). Only what `probe.py outgoing` lets through is uploaded from those containers: no model,
+  voice or audio of hers, no file over 5 MB. Its `pet` job runs on each of GitHub's Ubuntu runners themselves, 24.04
+  and 26.04 (`.github/linux-check/pet.sh`, `pet_check.py`): the Use page's install
+  (`pet_window.install_start()`, followed through `install_state()` as the page does) for real into a brain
+  environment made with `-m venv` from her Python for that system (the system's 3.12 on 24.04, uv's 3.11 on 26.04), her window through `pet_window.start()` under Xvfb with openbox and picom (no configuration file)
+  and a stub of her page, its sockets (a 0700 folder; another user refused, root's `close` not heard, a crashed
+  window's file read as closed), her renderer in Chromium's sandbox (a seccomp filter and a pid namespace of its own
+  in `/proc`, found below pet.py: Chromium forks renderers from its zygote, so a renderer's command line may be the
+  zygote's; each window's processes are kept in `processes-*.json`) and `pet.log`'s line on it saying what `/proc`
+  shows, the switches Qt started Chromium with (its
+  `qt.webenginecontext` lines in `pet.log`), `_NET_WM_STATE_ABOVE` and the stacking order after another window is
+  raised, `_MOTIF_WM_HINTS` without decorations, a 32-bit visual, screenshots without and with the compositor
+  (see-through only with it, and `pet.log` naming the missing one), the zoom, a drag through `start_move()` and the
+  position kept, her microphone for her own origin and not another and no camera for either (Chromium's fake
+  devices; each row wants what the page got, a stream or none, and her rule's own answer in `pet.log`, since the
+  DOMException alone cannot say who refused), the gateway's guard on what her window sent (the stub answers her page
+  with the headers the gateway adds to every page; her page, its POSTs, a read under `/api/` and her dialog socket,
+  as Qt WebEngine sent them, replayed through `speech/local_guard.py`'s `LocalGuard` in her brain Python: each
+  passes, and the same with another site's `Origin`, `Sec-Fetch-Site` or `Host` is refused), her HTTP cache and 0700
+  state folder, a second window asking her rule again (no permission answer kept), `--close-with`, a second start,
+  the folder without `XDG_RUNTIME_DIR`, `launch.py --pet`'s `PetWindow` row and its stop, Chromium stopping her
+  window at its start (a stand-in for her Python prints its "No usable sandbox!" and ends; `pet_window.start()` and
+  the row start her once more without the sandbox, as `pet.log` says), and Ubuntu's default
+  `kernel.apparmor_restrict_unprivileged_userns = 1` (the earlier ones run with 0): whether the restriction is in
+  force on the runner's kernel (an unconfined program's own user namespace, at 0 and at 1); one window without a
+  profile, which must open at its first start with the seccomp filter and no `--no-sandbox` (its row says whether the
+  namespace layer is there); a probe without Qt, at the runner's own
+  `kernel.apparmor_restrict_unprivileged_unconfined` and then at the other value: a shell script in a folder named
+  `Open [Amika] {2} (copy)` under a profile of its own, quoted as `pet.py` quotes her paths, which AppArmor must load,
+  the kernel must put the script under it by its path, and the Python it executes must keep it and make a user
+  namespace with a capability in it; with the AppArmor profiles from `pet.py --apparmor-profile` installed as README
+  "On Linux" says (both must be loaded), one window at the runner's own setting and one with it at 1, where `pet.py`
+  must execute `scripts/pet_apparmor.sh` and its own process carry the plain label of its profile (not a stack:
+  `attr/current`), every `QtWebEngineProcess` its own profile, AppArmor must refuse her window nothing (no `DENIED`
+  line of her processes, her profiles or `unprivileged_userns` among that window's audit lines in the kernel log,
+  told by their numbers; another program's is a fact) and her renderer must have both layers, while `pet.py`'s
+  process is still the one the button started (the same pid and working directory, the command line it was given
+  with its first word the same Python made absolute, every variable of the environment it was given, and added only
+  `pet.py`'s markers, what `/bin/sh` sets itself and a `LC_CTYPE` that Python coerces), her Qt programs got that
+  environment without the markers where `/proc` lets it be read, and `launch.py`'s process discovery still knows it;
+  the same for her window started by hand from her folder (`envs/brain/bin/python pet.py`) and from the folder above
+  it, and from `launch.py --pet`'s row; and `scripts/pet_apparmor.sh` without its executable bit, at 0 and at 1,
+  where `pet.py` must say why it cannot execute it and ask AppArmor instead, which must give the plain label and
+  both layers at 0 and a stack with the seccomp filter at 1, as `pet.log` tells it; then `user.max_user_namespaces =
+  0` (restored afterwards), where her window must
+  open with the seccomp filter; and AppArmor's lines in the kernel log meanwhile (`apparmor-audit.txt`); its summary
+  says what it cannot show (a real desktop, Wayland, a
+  microphone, GPU drivers, how she looks, her real gateway in front of her real page); it uploads that summary with
+  its logs and its screenshots of the stub page.
+  It runs every Monday, after a push to main that changes what it installs or starts, by hand, and on a push to a
+  `ci/linux-*` branch (`linux-check-ci.yml`); its badge in the README shows the last run on main. The CUDA builds on
+  Linux are untested.
 - **macOS**: untested. `setup_core.py` and `setup_tts.py` have Apple Silicon / non-CUDA paths, but there is no tested
   macOS wrapper or CI coverage.
 
@@ -1167,57 +1216,94 @@ dialogue** card still show everything.
 
 ### 8.2 Her desktop pet window (`pet.py`)
 
-Optional and Windows only (tested on Windows 11 build 26200, WebView2 157, pywebview 6.2.1): her Live2D stage alone in
-a frameless, see-through, always-on-top window (the "desktop pet" of AIRI and similar companions). Nothing else
-depends on it, and it adds no feature of its own: same page, same dialog socket, same voice, lip-sync and expressions.
+Optional, on Windows and Linux (tested on Windows 11 build 26200 with WebView2 157 and pywebview 6.2.1; on Linux the
+contributor's first version ran on Arch Linux / Hyprland native Wayland with pywebview 6.2.1, PyQt6 6.12.1,
+PyQt6-WebEngine 6.140.1 and qtpy 2.4.3, and the code as it is now is checked only by linux-check's `pet` job, §5.6, on
+GitHub's Ubuntu 24.04 and 26.04 runners under Xvfb, not on a real desktop): her Live2D
+stage alone in a frameless, see-through, always-on-top window (the "desktop pet" of AIRI and similar companions).
+Nothing else depends on it, and it adds no feature of its own: same page, same dialog socket, same voice, lip-sync and
+expressions.
 
-- **Install**: `envs\brain\Scripts\python.exe -m pip install -r brain\requirements-pet.txt` (pywebview with pythonnet;
-  it uses the Microsoft Edge WebView2 Runtime that Windows 11 ships). `setup_core.py` does not install it.
-- **Start**: `Start_OpenAmika_Pet.bat` runs `Start_OpenAmika.bat --pet`, i.e. `launch.py --pet`. The pre-flight gets a
-  `pet window` line (`OK pet window  pywebview found: …`, or `!! pet window  pywebview is not installed: <python> -m
-  pip install -r brain\requirements-pet.txt (the page opens in your browser until then)`; `--check --pet` prints it
-  too). When speech answers, the launcher starts `pet.py --url http://localhost:<chat_port>` instead of opening the
-  browser: row `pet window` under Core, output in `logs/pet.log`. Closing the window is no failure: the row turns grey,
-  `closed; she keeps running. Open it again: <python> pet.py`. It is stopped with everything else (recorded in
-  `logs/instance.json`; `pet.py` is in the launcher's `CORE_SCRIPTS` for the grace cleanup and in
-  `Stop_OpenAmika.ps1`'s script paths). `pet.py` alone opens it for an OpenAmika that already runs (`--url` for
-  another address, `--debug` for WebView2's developer tools); exit 1 when `<url>/health` does not answer, 2 without
-  pywebview, WebView2 or Windows.
+- **Install**: `envs\brain\Scripts\python.exe -m pip install -r brain\requirements-pet.txt` on Windows (pywebview with
+  pythonnet; it uses the Microsoft Edge WebView2 Runtime that Windows 11 ships), or
+  `envs/brain/bin/python -m pip install -r brain/requirements-pet.txt` on Linux (pywebview, PyQt6, PyQt6-WebEngine and
+  qtpy; `PySide6` with `PySide6-WebEngine` also satisfies the Linux import check). `setup_core.py` does not install it.
+  On Linux that is about 220 MB of wheels from PyPI (2026-11: PyQt6-Qt6 89 MB, PyQt6-WebEngine-Qt6 117 MB, PyQt6
+  9 MB; `manylinux_2_34` on x86_64 and `manylinux_2_39` on aarch64, so glibc 2.34 or 2.39 or newer), PyQt6 and
+  PyQt6-WebEngine 6.8 at least (`QWebEnginePermission`). `pet_window.install()` gives pip 1800 s there
+  (`INSTALL_TIMEOUT_LINUX_S`; 600 s on Windows) and passes `--only-binary` for the five Qt packages (PyQt6 and
+  PyQt6-WebEngine also ship source archives, which pip would otherwise try to build); `wheels_reason()` names an
+  older glibc (`os.confstr`) or another machine before pip runs. Its packages' licenses (PyQt6 and PyQt6-WebEngine are
+  GPL-3.0) are in `THIRD_PARTY_NOTICES.md`.
+- **Start**: `Start_OpenAmika_Pet.bat` (Windows) and `./start_openamika_pet.sh` (Linux) run `launch.py --pet`. The
+  pre-flight gets a `pet window` line (`OK pet window  pywebview found: …` on Windows, `OK pet window  pywebview + Qt6
+  WebEngine found: …` on Linux; or `!! pet window  pywebview is not installed: …` / `!! pet window  pywebview / Qt6
+  WebEngine not installed: …` / `!! pet window  no graphical session (DISPLAY or WAYLAND_DISPLAY); …`; `--check --pet`
+  prints it too). When speech answers, the launcher starts `pet.py --url http://localhost:<chat_port>` instead of
+  opening the browser: row `pet window` under Core, output in `logs/pet.log`. Closing the window is no failure: the row
+  turns grey, `closed; she keeps running. Open it again: <python> pet.py`. It is stopped with everything else (recorded
+  in `logs/instance.json`; `pet.py` is in the launcher's `CORE_SCRIPTS` for the grace cleanup, in
+  `Stop_OpenAmika.ps1`'s script paths on Windows, and torn down with its process group on Linux). `pet.py` alone opens
+  it for an OpenAmika that already runs (`--url` for another address, `--debug` for developer tools); exit 1 when
+  `<url>/health` does not answer or the window fails, 2 without pywebview, WebView2 or Qt6 WebEngine, a supported OS,
+  or a Linux graphical session (`DISPLAY` / `WAYLAND_DISPLAY`).
 - **From the Use page** (**Desktop pet** in the stage's top-right expand menu; `speech/pet_window.py`, loaded by
   `speech/api.py`): her window opens on the desktop of the PC she runs on, so the button shows only when `GET
-  /api/pet` answers `supported` (Windows) and `local`: a loopback client, no forwarding header (`X-Forwarded-For`,
-  `Forwarded`, `X-Real-IP`, `Tailscale-User-Login`, …) and a `Host` of `localhost`, `127.0.0.1` or `::1`. The answer
-  also has `running`, `installed` (pywebview in the window's Python: `AMIKA_PET_PYTHON`, which the launcher sets to
-  its own Python, else `brain_python`, else `envs\brain\Scripts\python.exe`) and `session` (`"pet"`, `"page"` or
-  null: who holds the dialog session). `POST /api/pet/open` (`X-Build-F-Action: open-pet`, body `{"power": bool,
-  "mic": bool, "voice_output": bool, "audio": {"mic": "device label or empty for default", "speaker": "device label or empty for default"}}`),
-  `/api/pet/close` (`close-pet`) and `/api/pet/install` (`install-pet`: pip installs
-  `brain\requirements-pet.txt` into that Python, output in `logs/pet-install.log`) have the same origin and action
-  guards as the other controls plus the local rule (403 `Her desktop window can only be opened from this PC
-  itself.`). A failure that the page shows is a 200 with `{"ok": false, "code", "reason"}`: `busy`, `unsupported`,
-  `no_python`, `not_installed` (the page then offers **Install and open**), `closed`, `failed`, `install_failed`.
+  /api/pet` answers `supported` (Windows, or Linux with `DISPLAY` or `WAYLAND_DISPLAY`) and `local`: a loopback client,
+  no forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Tailscale-User-Login`, …) and a `Host` of
+  `localhost`, `127.0.0.1` or `::1`. The answer also has `running`, `installed` (pywebview on Windows, or pywebview +
+  qtpy + PyQt6/PySide6 QtWebEngineWidgets on Linux, in the window's Python: `AMIKA_PET_PYTHON`, which the launcher sets
+  to its own Python, else `brain_python`, else `envs\brain\Scripts\python.exe` on Windows or `envs/brain/bin/python` on
+  Linux), `session` (`"pet"`, `"page"` or null: who holds the dialog session) and, on Linux only, `download_mb` (220:
+  the install popover then says "A one-time download first … about 220 MB", and the `not_installed` reason names it;
+  on Windows the key is absent and the popover keeps `use.html`'s words); on Linux also, while an install runs,
+  `installing: true` and `install_mb` (what pip has fetched or taken from its cache so far, read from its log), and
+  after one that failed `install_error` (`pet_window.install_state()`). `POST /api/pet/open`
+  (`X-Build-F-Action: open-pet`, body `{"power": bool, "mic": bool, "voice_output": bool, "audio": {"mic": "device label
+  or empty for default", "speaker": "device label or empty for default"}}`), `/api/pet/close` (`close-pet`) and
+  `/api/pet/install` (`install-pet`: pip installs `brain/requirements-pet.txt` into that Python, output in
+  `logs/pet-install.log`; on Windows the answer comes when pip is done, on Linux at once, `{"ok": true, "installing":
+  true}`, while pip runs on in a thread of its own, `pet_window.install_start()`: a browser may give up on one request
+  of half an hour; the page then asks `GET /api/pet` every 2 s, shows `Installing… <n> MB` and opens her window when
+  `installed` turns true, or shows `install_error`; a second install meanwhile joins it, and a reload that presses
+  **Desktop pet** waits for it) have the same origin and action guards as the other controls plus the local rule (403
+  `Her desktop window can only be opened from this PC itself.`). A failure that the page shows is a 200 with `{"ok":
+  false, "code", "reason"}`: `busy`, `unsupported` (also an old glibc on Linux), `no_python`, `not_installed` (the
+  page then offers **Install and open**), `installing` (open while pip still runs), `closed`, `failed`,
+  `install_failed`.
   - *The move*: the tab closes its own dialog socket first (one session at a time), then posts `open`. The gateway
     waits until that session has ended and starts `pet.py --url <chat url> --close-with <gateway pid>`, with
-    `--power` / `--mic` for what was on in the tab (never in the page address). `pet.py` holds a named Windows
-    event while its window lives (`Local\OpenAmika-pet-<16 hex digits of the SHA-1 of the install folder>`): the
-    event exists = her window is open; setting it closes the window (that is `close`, the tab's **Bring her back
-    here**). A second event, `<name>-ready`, appears when her page in the window has called
-    `window.pywebview.api.handover()`, which answers `{power, mic, voice_output?, audio?}`. Power, microphone and
-    audio selection transfer once; the voice-output choice also survives a native page reload. A muted web page
-    first asks to enable spoken replies. Cancel keeps its media and draft untouched; acceptance passes
-    `voice_output: true` through `--voice-output` before the pet connects. Only a successful move updates the web
+    `--power` / `--mic` for what was on in the tab (never in the page address). While its window lives, `pet.py` holds
+    an IPC handle named from 16 hex digits of the install folder's SHA-1: a named Windows event
+    (`Local\OpenAmika-pet-<hash>`) on Windows; on Linux a Unix socket file `openamika-pet-<hash>.sock` in
+    `ipc_folder()`, which is `$XDG_RUNTIME_DIR/openamika` (else `logs/pet-window/ipc`): `pet.py` makes it 0700 and
+    uses no folder that is a link, another user's or open to others, and the gateway asks only such a folder. The
+    window owns the name through `flock` on `openamika-pet-<hash>.lock` there (the kernel drops the lock with the
+    process). The handle existing means her window is open; setting the event (Windows) or connecting and sending
+    `b"close"` (Linux; heard only from a peer of her own user id, checked with `SO_PEERCRED`, and the gateway checks
+    the listener's user id the same way) triggers `window.destroy()` (that is `close`, the tab's **Bring her back
+    here**). Windows drops the events with the process. On Linux a socket file that a crashed window left behind
+    refuses connections, which reads as not open, and the next window (holding the lock) replaces it. Only `ENOENT`
+    and `ECONNREFUSED` mean "not open": a timeout or any other error counts as "something is there" (`close` then does
+    not report her gone, and stops its own child if it stays). A path longer than a socket address holds (107 bytes)
+    is reached through `/proc/self/fd/<n>/<name>`. A second handle, `<name>-ready`, appears when her
+    page in the window has called `window.pywebview.api.handover()`, which answers `{power, mic, voice_output?,
+    audio?}`. Power, microphone and audio selection transfer once; the voice-output choice also survives a native page
+    reload. A muted web page first asks to enable spoken replies. Cancel keeps its media and draft untouched; acceptance
+    passes `voice_output: true` through `--voice-output` before the pet connects. Only a successful move updates the web
     toggle, so a failure restores the muted session and a successful return retains the accepted choice.
     Audio labels travel through the child's `AMIKA_PET_AUDIO` environment variable; IDs are profile-specific. A
     selection that the tab cannot name (its ID is not in `enumerateDevices()`, or its label is hidden until a media
     permission is given) travels as an empty label, which is System default: the tab says so after the move and
-    keeps its saved selection. WebView2 grants host microphone permission without capture so device enumeration
-    works even with the mic off. Her page in the window requires a unique label match, applies its own input/output
-    IDs, and calls `handover_done()` after routing succeeds. Missing or ambiguous devices, failed output routing, or
-    failed mic capture close the window and restore the browser session; a named mic never silently falls back
-    during the move. `open` waits up to 25 s for this acknowledgement. Without an audio transfer, a window that at
-    least exists still counts as open after 25 s. Otherwise the process is stopped and the answer names
-    `logs/pet.log`. `--close-with` closes the window when the gateway's process ends, so a stopped OpenAmika leaves
-    no window behind.
+    keeps its saved selection. WebView2 (and on Linux Qt 6.8+, `QWebEngineProfile.queryPermission(...).grant()`) grants
+    host microphone permission without capture so device enumeration works even with the mic off. Her page in the window
+    requires a unique label match, applies its own input/output IDs, and calls `handover_done()` after routing succeeds.
+    Missing or ambiguous devices, failed output routing, or failed mic capture close the window and restore the browser
+    session; a named mic never silently falls back during the move. `open` waits up to 25 s for this acknowledgement.
+    Without an audio transfer, a window that at least exists still counts as open after 25 s. Otherwise the process is
+    stopped and the answer names `logs/pet.log`. `--close-with` closes the window when the gateway's process ends
+    (waiting on the process handle on Windows, or checking `/proc/<pid>/stat` start jiffies on Linux), so a stopped
+    OpenAmika leaves no window behind.
   - *While she is out*: the tab shows "Amika is on your desktop" (`.stage-area.pet-away`: its render loop is paused
     with `avatar.setPaused`, the camera is stopped, the top bar is hidden; keyboard focus rests on that title, one
     Tab before **Bring her back here**, so a stray Space or Enter does not call her back) and asks `GET /api/pet`
@@ -1228,42 +1314,161 @@ depends on it, and it adds no feature of its own: same page, same dialog socket,
     microphone is not carried back (a browser tab needs a click for it). A window that an elevated process started
     cannot be closed by a gateway that runs as the normal user: the answer says so (`Her window was started as
     administrator …`), and its own ✕ closes it.
-- **The window**: pywebview loads `/use?pet=1` in WebView2 (`frameless`, `transparent`, `on_top`,
-  `easy_drag=False`). On Windows pywebview's `transparent` alone leaves the WinForms window opaque grey behind the
-  page; `see_through()` (pywebview's `before_show`, on the window's thread) paints the form black and extends DWM's
-  frame over the whole client area (`DwmExtendFrameIntoClientArea` with -1 margins, and `DWMWA_SYSTEMBACKDROP_TYPE`
-  = none so Windows 11 draws no backdrop material there). DWM then composes it with per-pixel alpha: the desktop
-  shows wherever the page is transparent and her soft edges blend. A colour key (`TransparencyKey`) does not work
-  (WebView2's own surface stays dark grey there), and an Edge `--app` window has no transparent mode at all.
-  `PetTransparency` keeps that setup for the form's lifetime: it removes this form's pywebview preference handler
-  (6.2.1 otherwise re-enables Mica in dark mode), queues UI-thread repairs after preference/display changes,
-  resume, unlock/reconnect and handle creation, and detaches its events on disposal. This does not rely on
-  `WM_DWMCOMPOSITIONCHANGED`, which is insufficient for modern Windows resume. Offline lifecycle tests are in
-  `tests/test_pet_transparency.py`; the opt-in hidden Windows probe and physical acceptance steps are described
-  in [docs/PET_TRANSPARENCY_TESTING.md](docs/PET_TRANSPARENCY_TESTING.md).
+- **The window**: pywebview loads `/use?pet=1` (`frameless`, `transparent`, `on_top`, `easy_drag=False`) in WebView2 on
+  Windows or Qt6 WebEngine (`gui='qt'`) on Linux.
+  - *Windows*: pywebview's `transparent` alone leaves the WinForms window opaque grey behind the page; `see_through()`
+    (pywebview's `before_show`, on the window's thread) paints the form black and extends DWM's frame over the whole
+    client area (`DwmExtendFrameIntoClientArea` with -1 margins, and `DWMWA_SYSTEMBACKDROP_TYPE` = none so Windows 11
+    draws no backdrop material there). DWM then composes it with per-pixel alpha: the desktop shows wherever the page
+    is transparent and her soft edges blend. A colour key (`TransparencyKey`) does not work (WebView2's own surface
+    stays dark grey there), and an Edge `--app` window has no transparent mode at all. `PetTransparency` keeps that
+    setup for the form's lifetime: it removes this form's pywebview preference handler (6.2.1 otherwise re-enables Mica
+    in dark mode), queues UI-thread repairs after preference/display changes, resume, unlock/reconnect and handle
+    creation, and detaches its events on disposal. This does not rely on `WM_DWMCOMPOSITIONCHANGED`, which is
+    insufficient for modern Windows resume. Offline lifecycle tests are in `tests/test_pet_transparency.py`; the opt-in
+    hidden Windows probe and physical acceptance steps are described in
+    [docs/PET_TRANSPARENCY_TESTING.md](docs/PET_TRANSPARENCY_TESTING.md).
+  - *Linux, Chromium's sandbox*: it has two layers, a seccomp filter on each renderer and namespaces of its own (a
+    user and a pid namespace) around them. `pet.py` never switches it off (a person's own `QTWEBENGINE_DISABLE_SANDBOX`
+    or `--no-sandbox` is left alone). Where the kernel refuses the namespaces to an unprivileged program
+    (`kernel.apparmor_restrict_unprivileged_userns` = 1 on Ubuntu 23.10+ for a program without an AppArmor profile of
+    its own, or `kernel.unprivileged_userns_clone` / `user.max_user_namespaces` = 0), Chromium's browser process finds
+    that out (its user namespace test) and starts its zygote without them, and her renderer keeps the seccomp filter
+    alone: linux-check's second pet run (December 2026, Qt 6.12, Chromium 140, Ubuntu's knob at 1, her profile on the
+    QtWebEngineProcess only and the browser process unconfined) saw exactly that, and Chromium did not stop; its pet
+    job measures it again with no profile at all and with no user namespaces at all. Two processes make user
+    namespaces: the browser process, which with
+    Qt WebEngine is `pet.py`'s own Python (the kernel log named `python` at `userns_create`, then `DENIED capable
+    sys_admin` in Ubuntu's `unprivileged_userns` profile), and the zygote, a `QtWebEngineProcess`, which makes a second
+    one inside the first. So `pet.py --apparmor-profile` (Linux only) prints two profiles like Ubuntu's own for
+    programs that need them (`flags=(unconfined) { userns, }`): `openamika-pet-<hash>` (her instance name) attached
+    to this folder's `scripts/pet_apparmor.sh` by its real path, and `openamika-pet-<hash>-qtwebengine` attached to
+    this install's `QtWebEngineProcess`; README "On Linux" installs both in one file with `sudo tee` and
+    `apparmor_parser -r`. The kernel decides a program's profile when it executes it, by the file it was asked to
+    execute: for a script that is the script, before its interpreter is loaded (as for Ubuntu's own profiles of shell
+    programs), and a program that a profile in unconfined mode executes keeps that profile unless another names it.
+    `scripts/pet_apparmor.sh` is `#!/bin/sh` and `exec "$@"` (and exit code 2 with a line when it is given nothing),
+    100755 in git, LF like every `*.sh` (`.gitattributes`), and in `tests.yml`'s shellcheck list. `pet.py`'s own first
+    line stays `#!/usr/bin/env python3`: Windows' Python launcher (`py pet.py`, a double-click) reads a first line too,
+    and that one is among its own commands, where any other would be a program it looks for next to `pet.py`.
+    `enter_apparmor_profile()`, the first thing `main()` does as a program (`argv` is None: tests calling
+    `main([...])` never exec), puts `pet.py`'s own process under its profile where the knob is 1, the process is
+    `unconfined` (`attr/apparmor/current`, else `attr/current`), `sys.orig_argv` exists and `/etc/apparmor.d` has
+    files naming this `scripts/pet_apparmor.sh` and this `QtWebEngineProcess` with `userns,`
+    (`apparmor_profile_installed()`). First through the script (`script_closed()`, `through_script()`): when the
+    script is there with its first line as it ships, it and `sys.executable` may be executed, it runs
+    `os.execv(<root>/scripts/pet_apparmor.sh, [<root>/scripts/pet_apparmor.sh, sys.executable,
+    *sys.orig_argv[1:]])` with `OPENAMIKA_PET_APPARMOR=path` and `OPENAMIKA_PET_SHELL` (what the environment had of
+    `PWD`, `OLDPWD`, `SHLVL` and `_`, which `/bin/sh` may set on the way: dash sets `PWD`, bash the four), and the
+    shell executes her window's Python with `pet.py`'s own command line in its place: any brain Python, its options
+    (`-X utf8`) kept, the same working directory. Afterwards `pet.py` pops both markers and puts those four back, so
+    that her window's programs get the environment it was started with. Nothing asks AppArmor on that way, so
+    Ubuntu's `kernel.apparmor_restrict_unprivileged_unconfined` = 1 (26.04's default), which turns an unconfined
+    program's request for a profile into a stack (`openamika-pet-<hash>//&unconfined`, whose user namespace still went
+    to `unprivileged_userns` and was refused `sys_admin`: linux-check's fourth pet run on 26.04, and its third on
+    24.04 with the setting put to 1), does not come into it; in that fourth run her `QtWebEngineProcess`, attached by
+    its path, carried its profile's plain label under a stacked parent. The `pet` job's probe (a script in a folder
+    named `Open [Amika] {2} (copy)` under a profile of its own, without Qt) and its profile rows measure it on both
+    runners, with the setting at the runner's value and at 1. Where that way is closed, the kernel refuses the exec,
+    or it gave no profile, `pet.py` says why in `logs/pet.log` and asks AppArmor instead: `exec <name>` written to
+    `/proc/thread-self/attr/apparmor/exec` (else `attr/exec`), as `aa-exec` does, `OPENAMIKA_PET_APPARMOR=request`
+    and `os.execv(sys.executable, sys.orig_argv)`, which gives the profile where that setting is 0 and the stack
+    where it is 1. Each way at most once, never a loop: after the exec it pops the marker and reads its label, and
+    `logs/pet.log` says what it came to (her profile and the way it came, a stack with the setting named, profiles
+    that are not loaded (ENOENT), a refusal), and the window goes on either way. Both execs keep the pid, process
+    group, start jiffies, working directory, environment and standard streams (so `--close-with`, the sockets and the
+    single-instance lock, which exist only after it, and `launch.py --pet`'s process group are as before) and the
+    command line, whose first word after the script is `sys.executable` (the same Python, its path made absolute).
+    For the moment between the two execs the process is `/bin/sh <root>/scripts/pet_apparmor.sh <python> …`, which
+    `launch.py`'s process discovery for `--stop`, `--is-running` and a new start's cleanup (`linux_core_script()`)
+    reads as that Python's command line, so it finds `<root>/pet.py` then too. A path rule for Python in a profile
+    would cover every program of the system's `python3.12`, which her venv's `python` links to. Once her page
+    is alive, `say_sandbox()` reads her window's `QtWebEngineProc` processes below `pet.py` in `/proc` (`Seccomp`,
+    `NSpid`, `--no-sandbox`) and writes one line (`sandbox_line()`): both layers; the seccomp filter without the
+    namespace layer, with why (the kernel setting, or the AppArmor restriction with the profile as the way to the
+    second layer); or no sandbox, with who switched it off (`QTWEBENGINE_DISABLE_SANDBOX`, or `--no-sandbox`, which
+    pywebview adds itself on Arch, Manjaro, NixOS, RHEL and Pop!_OS). Should Chromium stop her window at its start
+    for want of a sandbox it can use (its "No usable sandbox!", or a fatal check of its zygote or namespace sandbox:
+    `pet_window.SANDBOX_FAILED`), `pet_window.start()` (the Desktop pet button) and `launch.py --pet`'s row start her
+    once more with `QTWEBENGINE_DISABLE_SANDBOX=1`, after the line `SANDBOX_RETRY` in `logs/pet.log`; only once, only
+    on Linux, and not when the sandbox was off already. `pet.py` started by hand has no such second start.
+  - *Linux, before `webview.start()`* (Qt reads each of these once), `pet.py` decides two more things for its own
+    process and says each in `logs/pet.log`. `qt_platform()`: on GNOME's or KDE Plasma's Wayland session
+    (`WAYLAND_DISPLAY` and `DISPLAY` set, `XDG_CURRENT_DESKTOP` naming GNOME or KDE, no `QT_QPA_PLATFORM` of the
+    person's own) `QT_QPA_PLATFORM=xcb;wayland`, so her window runs through XWayland, where it may stay on top and
+    place itself (Qt falls back to native Wayland when its X11 plugin cannot load); other Wayland compositors (Sway,
+    Hyprland) stay native and their window rules decide floating and pinning (for example, a rule matching the title
+    `OpenAmika`). `compositor_warning()`: on X11 without an owner of `_NET_WM_CM_S<screen>` (asked through libX11 with
+    ctypes) the log says she will show in a black box. `logs/pet-window` is made 0700. `prepare_linux()` runs in
+    `before_show` on the Qt main thread (avoiding early imports of `webview.platforms.qt`, so `storage_path` stays
+    `logs/pet-window/webview`), sets `FramelessWindowHint | WindowStaysOnTopHint`, enables `WA_TranslucentBackground`
+    on both `BrowserView` and `BrowserView.webview`, sets a transparent `QColor(0, 0, 0, 0)` page background, sets the
+    profile's `persistentPermissionsPolicy` to `AskEveryTime` where Qt has it (6.8+; `ask_every_time()`: Qt keeps no
+    permission answer in her profile folder, so her microphone rule below decides every request), moves
+    the profile's HTTP cache to `logs/pet-window/webview/http-cache` (Qt's default is
+    `~/.cache/<app>/QtWebEngine/pywebview`; pywebview has asked for her page already and the change restarts the
+    profile's network side, so her page is asked for again right after it), and places the window from
+    `QApplication.primaryScreen().availableGeometry()`. `PetApi.zoom(factor)` dispatches onto the Qt main thread via a
+    `QueuedConnection` `QtCore.Signal(float)` and looks up the screen with `QWidget.screen(form)` (pywebview's
+    `BrowserView.screen` attribute shadows `QWidget.screen()`). On Linux the page's js_api is `PetApiLinux`, which
+    adds `start_move()`: through another queued signal it calls `QWindow.startSystemMove()` on the Qt thread and
+    answers whether the desktop took the move (the window manager on X11, `_NET_WM_MOVERESIZE`; the compositor on
+    Wayland, `xdg_toplevel.move`).
 - **The page** (`<html class="pet">` from an inline script in `use.html`'s head, before the first paint; `use.js`
   "desktop pet"; `openamika.css` `html.pet`): the stage leaves the hidden page layout before her model loads; no nav,
   footer, stage top bar, subtitles, background photo, camera preview, speech bubbles or paper doll, and no first-run
   wizard (meet her on the full page first). Power and mic move into `.pet-bar` (shown on hover; a live mic stays
   visible) next to `full page` and `close`. `avatar.init({fixed: true})`: the model is never dragged or zoomed inside
   the window and no saved view applies, so she always fills it (her `banks.json` `scale`). Her canvas has the class
-  `pywebview-drag-region`: dragging her moves the window. The wheel calls `window.pywebview.api.zoom(f)`: the window
+  `pywebview-drag-region`: dragging her moves the window (pywebview moves it from the page). Where
+  `window.pywebview.platform` is `qtwebengine` (Linux), a left press on her calls `start_move()` instead: its listener
+  on the canvas runs before pywebview's on the body, which looks for the drag region at each press, so it takes the
+  class off for that press; when `start_move()` answers no, the class comes back for the next press. The wheel calls
+  `window.pywebview.api.zoom(f)`: the window
   grows or shrinks around her feet, at least 160×240, at most the screen's work area. `full_page()` closes the window,
   then opens `/use` in the default browser (one `/ws/dialog` at a time: a second gets `OpenAmika is open in another
   tab`).
 - **State**: `logs/pet-window/window.json` (x, y, width, height in pywebview's logical pixels, written 0.6 s after
   the window stops moving and on close; when its centre is off every screen, 320×560 at the bottom right of the
-  primary screen's work area) and `logs/pet-window/webview/` (its WebView2 profile: localStorage and a cache that
-  holds her model, about 150 MB).
-- **Microphone and sound**: the window grants WebView2's `Microphone` permission to its own origin only
+  primary screen's work area) and `logs/pet-window/webview/` (its WebView2 or Qt6 WebEngine profile: localStorage and a
+  cache that holds her model, about 150 MB; on Linux in `webview/http-cache`, and `logs/pet-window` is 0700 there).
+- **Microphone and sound**: on Windows, the window grants WebView2's `Microphone` permission to its own origin only
   (`PermissionRequested`), when the page asks for it (the person clicked the mic, or the page that sent her to the
-  desktop had it on); every other permission keeps
-  WebView2's prompt. WebView2 lets audio start without a click (a new `AudioContext` runs at once), so her voice
-  needs no click on the window. pywebview passes WebView2 its own browser arguments, so
-  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` has no effect on this window (checked on the browser process).
-- **Limits**: the see-through part of the window still takes clicks (no click-through yet); Windows only; Windows 10
-  and Windows 11 before 22H2 are untested. To check the page without opening a window on someone's screen, load
-  `/use?pet=1` in headless Microsoft Edge (the same engine) with `--mute-audio`.
+  desktop had it on); every other permission keeps WebView2's prompt. On Linux, pywebview's Qt backend (6.2.1,
+  `webview/platforms/qt.py`, `BrowserView.__init__`) appends `--use-fake-ui-for-media-stream` to
+  `QTWEBENGINE_CHROMIUM_FLAGS` right before it creates the web profile, and with that switch Chromium grants
+  `getUserMedia` (microphone and camera, any page) without asking Qt. `pet.keep_media_requests_asked()` wraps
+  `webview.util.environ_append` before `webview.start()` (qt.py imports it by name) and drops that one switch; every
+  other switch, and the person's own value of the variable, stays. `prepare_linux()` then disconnects every handler of
+  `featurePermissionRequested` and `permissionRequested` (pywebview's `BrowserView.WebPage.onFeaturePermissionRequested`
+  grants mic and camera to all origins) and grants the microphone to the same origin only, denying all other
+  requests: on Qt 6.8+ through `permissionRequested` (`QWebEnginePermission.grant()` / `deny()`), on an older Qt
+  through `featurePermissionRequested` (`QWebEnginePage.Feature.MediaAudioCapture`). Each request the rule answers
+  is one line in `logs/pet.log` (`permission_line()`: `pet: http://localhost:53000 asked for MediaAudioCapture:
+  allowed`, or `… refused (her window gives the microphone to her own page only)`), written after the answer and
+  never raising into Qt. When the audio hand-over's pre-grant fails, the log says why and her page gets the same
+  `audio_error` as on Windows. When the variable still has the switch as the window shows (the person set it, or a
+  pywebview that adds it another way), `logs/pet.log` says that the rule does not hold. linux-check's `pet` job asks
+  for the microphone and the camera from her origin and from `127.0.0.1` in the window (Chromium's fake devices) and
+  reads both what each page got and the rule's line in `pet.log`. With `AskEveryTime` (above) a second window on the
+  same profile folder asks the rule again; the pet job checks that, and that Qt left no file about permissions in
+  `logs/pet-window/webview`. pywebview also adds `--no-sandbox` on Arch, Manjaro, NixOS, RHEL and Pop!_OS (qt.py,
+  read, not run: the pet job runs on Ubuntu), so there her page's renderer runs without Chromium's sandbox, and
+  `pet.log`'s sandbox line names that switch. WebView2 lets
+  audio start without a click (a new
+  `AudioContext` runs at once), so her voice needs no click on the window. pywebview passes WebView2 its own browser
+  arguments, so `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` has no effect on the Windows window (checked on the browser
+  process).
+- **Limits**: the see-through part of the window still takes clicks (no click-through yet); Windows and Linux only
+  (macOS is not supported); Windows 10 and Windows 11 before 22H2 are untested. On Linux under native Wayland (with
+  `QT_QPA_PLATFORM=wayland` on GNOME or KDE Plasma, or on another compositor) a client may not place itself or stay
+  above others: her saved position is not restored and she is not kept on top unless the compositor's window menu
+  or rules do it (README "On Linux"); dragging her works there through `start_move()`. X11 transparency needs a
+  compositor; Qt 6's xcb plugin needs `libxcb-cursor0`. A Qt that is installed but cannot load makes `pet.py` exit 2
+  with the `ImportError` itself: for a missing system library without the pip line, and for one of Qt's own files
+  (`qt_own_file()`: a `libQt6…` library or a file in PyQt6's folder, after a pip that was stopped half-way, say) with
+  `pip install --force-reinstall -r brain/requirements-pet.txt`. To check the page without opening a window on
+  someone's screen, load `/use?pet=1` in headless Chromium / Microsoft Edge with `--mute-audio`.
 
 ## 9. Troubleshooting
 
@@ -1517,16 +1722,18 @@ each entry below was checked against the code):
   `tts` row and `logs/tts.log`.
 - Health light `OpenRouter key  no key saved` → §5.4. `Ollama (local brain)  not answering …` → start Ollama.
 - Text but no sound → click the page once (autoplay); TTS must be green.
-- `!! pet window  pywebview is not installed` → `envs\brain\Scripts\python.exe -m pip install -r
-  brain\requirements-pet.txt`, or the Use page's **Desktop pet** button (it offers the same install); the page
-  opened in the browser meanwhile. No **Desktop pet** button on the Use page → it shows only on Windows and only in
-  a browser on the PC she runs on, at `http://localhost:<chat_port>` or `http://127.0.0.1:<chat_port>` (not over
-  Tailscale, a tunnel or a LAN address: her window opens on that PC's desktop, §8.2). The button answers `Her desktop
-  window did not open in time` or `stopped with code N` → `logs\pet.log`; `The full output is in
-  logs/pet-install.log` → that file (pip's own words). `Her window was started as administrator, so this page may
-  not close it` → close it with its own ✕ (hover her). Her window opens and closes at once →
-  `logs\pet.log` (`OpenAmika is not answering at …`: speech is not up, or pass `--url`). Her window is a grey or dark
-  box instead of see-through → Windows 10 or an early Windows 11, untested (§8.2): use the browser page.
+- `!! pet window  pywebview is not installed` (Linux: `pywebview / Qt6 WebEngine not installed`) →
+  `envs\brain\Scripts\python.exe -m pip install -r brain\requirements-pet.txt` (Linux:
+  `envs/brain/bin/python -m pip install -r brain/requirements-pet.txt`), or the Use page's **Desktop pet** button (it
+  offers the same install); the page opened in the browser meanwhile. No **Desktop pet** button on the Use page → it
+  shows only on Windows or in a Linux graphical session (`DISPLAY` or `WAYLAND_DISPLAY`), and only in a browser on the
+  PC she runs on, at `http://localhost:<chat_port>` or `http://127.0.0.1:<chat_port>` (not over Tailscale, a tunnel or
+  a LAN address: her window opens on that PC's desktop, §8.2). The button answers `Her desktop window did not open in
+  time` or `stopped with code N` → `logs\pet.log`; `The full output is in logs/pet-install.log` → that file (pip's own
+  words). `Her window was started as administrator, so this page may not close it` → close it with its own ✕ (hover
+  her). Her window opens and closes at once → `logs\pet.log` (`OpenAmika is not answering at …`: speech is not up, or
+  pass `--url`). Her window is a grey or dark box instead of see-through → Windows 10 or an early Windows 11, untested,
+  or Linux X11 without a compositor (§8.2): use the browser page.
 - Wizard says `Some part is missing — she can't fully work yet.` → fix the red rows on the Setup page.
 - She answers the same words twice → one utterance is committed once (2026-11-09): the Stop button (`{"type":
   "stop"}`, `DialogSession.force_stop`) commits only speech still in progress, never the already-committed one
@@ -1555,18 +1762,30 @@ envs/brain/bin/python -m pip install -r requirements-dev.txt
 envs/brain/bin/python -B -m pytest tests -k "not live" -p no:cacheprovider -q
 ```
 
-1,318 offline tests (pytest's own count with `-k "not live"`, 2026-12-12: 1,226 passed and 92 skipped on a Windows
-install without MekaHime's archived corpora; 64 of the skips are tests that only run on Linux): the output contract
-and both streaming parsers (parity), prompt assembly, memory, the usage
+1,373 offline tests (pytest's own count with `-k "not live"`, 2026-12-12: 1,263 passed and 110 skipped on a Windows
+install without MekaHime's archived corpora; 81 of the skips are tests that only run on Linux, and one runs only
+where pywebview is installed, as in linux-check's `pet` job): the output contract and both streaming parsers
+(parity), prompt assembly, memory, the usage
 ledger, the control proxies, Fully Local (every role, her surface turn included, on the Ollama transport), the tools
 clerk (with agent autostart and health), the agents bridge against in-process
 fakes of Hermes and nanoMuse (`tests/test_agents_bridge.py`: jobs, approvals, questions, stop, health with
 `no_model` and `refused`, the copied-home session fallback, the bridge's own steps marked `internal`, a real MCP
 stdio round trip), the paper doll on the Use page (by source: only its state loop picks its motions, no bubble for
 the bridge's own steps), her desktop pet window (`tests/test_pet.py`: its address, saved position and zoom, the
-`pet window` pre-flight line and row, what ships; `tests/test_pet_button.py`, the Use page's **Desktop pet** button:
-who may ask, the hand-over, the Windows events between the gateway and her window with a stand-in process in place
-of the window, the install with pip played, the routes and the dialog socket lifted out of `speech/api.py`, the ids
+`pet window` pre-flight line and row (and its one start again without Chromium's sandbox, with a stand-in that prints
+Chromium's line), what ships (`pet.py`'s first line as Windows' Python launcher knows it, and
+`scripts/pet_apparmor.sh` LF and 100755 in git), and on Linux with stand-ins what `pet.py` decides before Qt starts
+(its own process under her AppArmor profile: through `scripts/pet_apparmor.sh`, which on Linux the kernel also runs
+for real from a folder with a space, what `/bin/sh` sets put back, its request where it cannot, each way once;
+XWayland on GNOME and KDE, a missing compositor), what it says of Chromium's sandbox from a stand-in `/proc`, its
+permission rule (asked every time), its cache and the desktop's move; `tests/test_launch_linux.py`: the launcher's
+pet window row and its process group, on Linux, and its process discovery of `pet.py` on its way through that
+script;
+`tests/test_pet_button.py`, the Use page's **Desktop pet** button (also its one start again without the sandbox):
+who may ask, the hand-over, the Windows events (or on Linux the sockets in her user's 0700 folder: a crashed window's
+file, another user's close, a long path) between the gateway and her window with a stand-in process in place of the
+window, the install with pip played (and on Linux in the background, followed by `GET /api/pet`, and glibc's check),
+the routes and the dialog socket lifted out of `speech/api.py`, the ids
 and actions that the page, the gateway and `pet.py` share), who may use the speech gateway (`tests/test_local_guard.py`:
 this PC's names, Tailscale Serve over https and the owner's names only on another port than the gateway's own, the
 page's own origin for sockets and POSTs, no read under `/api/` for another site's page while a page of hers that the
@@ -1605,9 +1824,9 @@ sides changed), the SenseVoice downloader, and `setup_tts.py` against a local st
 (`tests/test_setup_tts.py`: public, private with and without a token, the CDN and a mirror never seeing the token,
 resume, verify, repair, `--from-dir` (also a copy without the doll), banks.json, the paper doll at its own revision
 and before it is pinned), `--is-running` and `--stop` on Windows (`tests/test_launch_running.py`), and, on Linux only,
-the four `.sh` scripts with stand-in programs (`tests/test_linux_scripts.py`: the Python each setup finds, a uv that
+the five `.sh` scripts with stand-in programs (`tests/test_linux_scripts.py`: the Python each setup finds, a uv that
 its installer put where PATH does not look yet included, `sh` and a link handing over, root refused, the stop and its
-check, the update's refusals, stash and backup) and the launcher's
+check, the update's refusals, stash and backup, the pet's start script passing `--pet` on) and the launcher's
 process control (`tests/test_launch_linux.py`: `/proc`, its listeners and `logs/instance.json`, the signals, a
 terminal that closes, no browser without a display). On Windows those Linux tests skip.
 Replay tests that need MekaHime's archived corpora skip
@@ -1620,7 +1839,8 @@ on Ubuntu it also runs shellcheck at error level on the `.sh` files). `.github/w
 Monday, after a push to main that changes what it installs or starts, by hand, and on a push to a `ci/linux-*` branch
 through `linux-check-ci.yml`, with `voice: full` for a branch whose name ends in `-voice`) installs and runs the whole
 of her in fresh ubuntu:24.04, ubuntu:26.04 and archlinux:latest containers, without a GPU or a compiler (§5.6), says
-in its summary what it could not test, and uploads only what `probe.py outgoing` lets through (nothing of hers). The
+in its summary what it could not test, and uploads only what `probe.py outgoing` lets through (nothing of hers); its
+`pet` job opens her desktop pet window on the Ubuntu 24.04 and 26.04 runners under Xvfb (§8.2). The
 tests resolve their temp folders, so an 8.3 short `TEMP` (a long Windows user name) is fine. On an install in use the
 suite passes too: the tests that guard what ships (the neutral identity in `config/build_f.json`, the OpenRouter
 preset in `config/llm_roles.json`, her persona copies) read git's index (`tests/_shipped.py`,

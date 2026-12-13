@@ -30,8 +30,21 @@ If you publish your own app or content built with the Cubism SDK, read Live2D's 
 | Qwen/Qwen2.5-VL-3B-Instruct (optional vision) | same | Qwen Research License (non-commercial); check the model card |
 | HuggingFaceTB/SmolVLM2 (optional vision) | same | Apache-2.0 |
 | Any LLM you pick (OpenRouter, Alibaba Model Studio, Ollama) | at run time | the provider's / model's own terms |
+| pywebview (her desktop pet window, Windows and Linux) | the Use page's **Install and open**, or `pip install -r brain/requirements-pet.txt` (brain env) | BSD-3-Clause |
+| pythonnet (Windows, pulled in by pywebview) | same | MIT |
+| PyQt6 and PyQt6-WebEngine (her desktop pet window on Linux) | same, Linux only | GPL-3.0-only (or Riverbank Computing's commercial license) |
+| PyQt6-Qt6 and PyQt6-WebEngine-Qt6 (the Qt 6 and Qt WebEngine libraries that PyQt6 brings, with Chromium inside Qt WebEngine) | same, Linux only | LGPL-3.0 (Qt); Chromium and the components it bundles keep their own licenses, listed in Qt WebEngine's documentation |
+| QtPy | same, Linux only | MIT |
+| What pip installs with those (their own dependencies): bottle, proxy_tools and typing_extensions (pywebview); PyQt6-sip (PyQt6); packaging (QtPy); clr_loader, cffi and pycparser (pythonnet, Windows) | same | each under its own license, as its PyPI page names it (`python -m pip show <name>` in `envs/brain`); this table names the licenses of the packages above only |
 
 Model licenses can change; the model card on Hugging Face (or ModelScope) is authoritative.
+
+The desktop pet's packages are not in this repository and no setup installs them. They are downloaded from PyPI into
+her brain environment (`envs/brain`) on the user's own computer only when that user presses **Install and open** or
+runs the pip line, and `pet.py` uses them there. OpenAmika's own code stays MIT. Whoever redistributes OpenAmika
+together with these packages (for example a bundle that ships `envs/brain` with them installed) passes them on, and
+their licenses apply to that copy: GPL-3.0 for PyQt6 and PyQt6-WebEngine, LGPL-3.0 for the Qt libraries. This
+paragraph names the licenses; it is not legal advice.
 
 ## Not included
 
