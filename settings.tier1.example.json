@@ -1,0 +1,65 @@
+{
+  "_readme": "Tier 1 Edge template for Amelie of the Tube (RK3588 / Raspberry Pi 5 / Apple Silicon local dev). Copy to settings.json (git-ignored). Uses lightweight CPU embeddings (bge-small-en-v1.5, 384 dims), Tier 1 TTS (Kokoro/Piper/macOS say), and the HLK-LD2450 mmWave presence & gaze bridge.",
+  "brain_python": "envs/brain/bin/python",
+  "speech_python": "envs/speech/bin/python",
+  "brain_port": 5202,
+  "chat_port": 53000,
+  "messengers_port": 5215,
+  "local_model_url": "http://127.0.0.1:11434/v1/chat/completions",
+  "speech_device": "cpu",
+  "tts_url": "http://127.0.0.1:8002",
+  "tts_character": "Amelie",
+  "embedder": {
+    "python": "envs/embed/bin/python",
+    "port": 8011,
+    "model": "BAAI/bge-small-en-v1.5",
+    "tag": "bge-small-en-d384",
+    "dims": 384,
+    "dtype": "fp32",
+    "device": "cpu",
+    "load_timeout_s": 300
+  },
+  "vision": {
+    "enabled": false,
+    "python": "envs/vision/bin/python",
+    "port": 8014,
+    "model": "smolvlm2-500m",
+    "max_tokens": 45,
+    "max_dps": 0.3,
+    "device": "cpu",
+    "load_timeout_s": 600
+  },
+  "services": {
+    "tts": {
+      "enabled": true,
+      "command": [
+        "envs/brain/bin/python",
+        "servers/tier1-tts/server.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8002",
+        "--engine",
+        "auto"
+      ],
+      "cwd": ".",
+      "health": "http://127.0.0.1:8002/ping",
+      "timeout_s": 60
+    },
+    "tube_sensors": {
+      "enabled": true,
+      "command": [
+        "envs/brain/bin/python",
+        "servers/openamika-tube-sensors/server.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8016",
+        "--simulate"
+      ],
+      "cwd": ".",
+      "health": "http://127.0.0.1:8016/health",
+      "timeout_s": 30
+    }
+  }
+}

@@ -1284,6 +1284,15 @@
     playChunk, playBuffer, flush, surfaceEmotion, outputLevel, notifyResize,
     attachPortrait, detachPortrait, ensureAudio, setPaused,
     setBusy, setOverlay, setOverlayMotion, loadAgent, setAgentVisible, setAgentBase, setAgentState, converse, anchors,
+    setGaze(nx, ny) {
+      const fc = focusController(live2dModel);
+      if (!fc) return false;
+      const clamp = (v) => Math.max(-1, Math.min(1, Number(v) || 0));
+      try { fc.focus(clamp(nx), clamp(ny), false); return true; } catch (_) { return false; }
+    },
+    releaseGaze() {
+      if (live2dModel) lookRelease(live2dModel);
+    },
     previewEmotion(key) { handleEmotionChange(key); },
     setVolume(v) {
       const g = Math.max(0, Math.min(2, Number(v) || 0));

@@ -37,7 +37,7 @@
   "tts_first_audio_timeout_ms": 2000,
   "tts_sentence_timeout_ms": 10000,
   "embedding_provider": "local",
-  "embedding_model": "bge-m3-d768",
+  "embedding_model": "bge-small-en-d384",
   "embedding_url": "http://127.0.0.1:8011",
   "city": "",
   "onboarded": false
