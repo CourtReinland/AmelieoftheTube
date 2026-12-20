@@ -4,12 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e0a12">
-<title>OpenAmika · Use</title>
+<title>Amelie of the Tube · Stage</title>
 <link rel="stylesheet" href="/ui/openamika.css">
 <link rel="stylesheet" href="/ui/use.css">
 <!-- her desktop pet (?pet=1, the window pet.py opens): only her stage, on a transparent window. Set before the first
      paint so the page never flashes behind her; use.js does the rest ("desktop pet") -->
-<script>if (new URLSearchParams(location.search).has("pet")) document.documentElement.classList.add("pet");</script>
+<script>
+  (function () {
+    var p = new URLSearchParams(location.search);
+    var root = document.documentElement.classList;
+    if (p.has("pet")) root.add("pet");
+    if (p.has("tube") || p.get("mode") === "tube") {
+      root.add("tube");
+      if (p.get("mirror") === "1" || p.get("flip") === "h") root.add("tube-mirror");
+      if (p.get("flip") === "v") root.add("tube-flip-v");
+      if (p.get("subtitles") === "1") root.add("tube-subtitles");
+    }
+  })();
+</script>
 </head>
 <body class="use-page">
 
