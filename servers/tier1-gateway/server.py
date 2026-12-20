@@ -15,8 +15,10 @@ import argparse
 import base64
 import datetime
 import json
+import queue
 import re
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -210,6 +212,55 @@ def create_app(
     city: str = "your city",
 ) -> Flask:
     app = Flask(__name__)
+    clients_lock = threading.Lock()
+    client_queues: List[queue.Queue] = []
+
+    def _run_turn(ws: WSServer, history: List[Dict[str, str]], user_text: str) -> None:
+        ws.send(json.dumps({"type": "commit", "text": user_text}))
+        ws.send(json.dumps({"type": "ai_begin"}))
+        sys_prompt = _build_amelie_system_prompt(user_name, city, history)
+        try:
+            r = requests.post(
+                ollama_url,
+                json={
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_text},
+                    ],
+                    "temperature": 0.8,
+                    "max_tokens": 220,
+                },
+                timeout=60,
+            )
+            raw_reply = r.json()["choices"][0]["message"]["content"].strip()
+        except Exception as exc:
+            ws.send(json.dumps({"type": "ai_end", "error": str(exc)}))
+            return
+
+        history.append({"role": "user", "content": user_text})
+        history.append({"role": "assistant", "content": raw_reply})
+
+        segs = _parse_segments(raw_reply)
+        ws.send(json.dumps({"type": "ai_deep_done", "text": raw_reply}))
+        for emo, spoken in segs:
+            tts = _synthesize_tts(tts_url, spoken, emo)
+            if tts:
+                wav_bytes, dur = tts
+                ws.send(
+                    json.dumps(
+                        {
+                            "type": "tts_audio",
+                            "audio_b64": base64.b64encode(wav_bytes).decode("ascii"),
+                            "audio_format": "wav",
+                            "duration": dur,
+                            "emotion": emo,
+                            "text": spoken,
+                            "pause_after": 0.15,
+                        }
+                    )
+                )
+        ws.send(json.dumps({"type": "ai_end"}))
 
     @app.get("/")
     def index():
@@ -303,8 +354,73 @@ def create_app(
         return jsonify(_avatar_banks_doc(d))
 
     @app.get("/api/health")
+    @app.get("/health")
     def health():
-        return jsonify({"ok": True, "mode": "tier1-gateway", "model": model_name, "tts_url": tts_url})
+        with clients_lock:
+            n_clients = len(client_queues)
+        return jsonify({
+            "ok": True,
+            "mode": "tier1-gateway",
+            "model": model_name,
+            "tts_url": tts_url,
+            "active_stages": n_clients,
+        })
+
+    @app.post("/api/voice/utterance")
+    def voice_utterance():
+        body = request.get_json(silent=True) or {}
+        text = str(body.get("text") or "").strip()
+        if not text:
+            return jsonify({"ok": False, "error": "empty text"}), 400
+        with clients_lock:
+            targets = list(client_queues)
+        for q in targets:
+            q.put(text)
+        return jsonify({"ok": True, "dispatched": len(targets), "text": text})
+
+    @app.get("/api/stage")
+    def api_stage():
+        return jsonify({"ok": True, "mode": "tier1", "background": None})
+
+    @app.get("/sfx_manifest")
+    def sfx_manifest():
+        return jsonify({"ok": True, "files": {}})
+
+    @app.get("/api/pet")
+    def api_pet():
+        return jsonify({"ok": True, "running": False, "available": False})
+
+    @app.get("/api/tts_probe")
+    def api_tts_probe():
+        try:
+            r = requests.get(f"{tts_url}/ping", timeout=2)
+            return jsonify({"ok": r.status_code == 200, "url": tts_url})
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)})
+
+    @app.get("/api/preflight")
+    def api_preflight():
+        return jsonify({"ok": True, "warnings": [], "failures": []})
+
+    @app.get("/api/build_f/persona")
+    def api_persona():
+        return jsonify({"ok": True, "persona_name": "Amelie"})
+
+    @app.get("/api/build_f/models")
+    def api_models():
+        return jsonify({"ok": True, "active": model_name, "provider": "ollama"})
+
+    @app.get("/api/build_f/messengers")
+    def api_messengers():
+        return jsonify({"ok": True, "enabled": False})
+
+    @app.get("/api/build_f/openrouter_key")
+    def api_or_key():
+        return jsonify({"ok": True, "has_key": False})
+
+    @app.get("/api/build_f/openrouter/catalog")
+    def api_or_catalog():
+        return jsonify({"ok": True, "models": []})
 
     @app.get("/api/build_f/status")
     def proxy_status():
@@ -328,6 +444,26 @@ def create_app(
     def ws_dialog():
         ws = WSServer.accept(request.environ)
         history: List[Dict[str, str]] = []
+        inbox: queue.Queue = queue.Queue()
+        stop_ev = threading.Event()
+
+        with clients_lock:
+            client_queues.append(inbox)
+
+        def _drain_inbox():
+            while not stop_ev.is_set():
+                try:
+                    utterance = inbox.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                try:
+                    _run_turn(ws, history, utterance)
+                except Exception:
+                    break
+
+        worker = threading.Thread(target=_drain_inbox, daemon=True)
+        worker.start()
+
         ws.send(json.dumps({"type": "ready", "model": model_name, "persona": "Amelie"}))
         try:
             while True:
@@ -344,58 +480,17 @@ def create_app(
                 mtype = msg.get("type", "")
                 if mtype in ("text", "chat", "user_text"):
                     user_text = str(msg.get("text") or "").strip()
-                    if not user_text:
-                        continue
-                    ws.send(json.dumps({"type": "commit", "text": user_text}))
-                    ws.send(json.dumps({"type": "ai_begin"}))
-
-                    sys_prompt = _build_amelie_system_prompt(user_name, city, history)
-                    try:
-                        r = requests.post(
-                            ollama_url,
-                            json={
-                                "model": model_name,
-                                "messages": [
-                                    {"role": "system", "content": sys_prompt},
-                                    {"role": "user", "content": user_text},
-                                ],
-                                "temperature": 0.8,
-                                "max_tokens": 220,
-                            },
-                            timeout=60,
-                        )
-                        raw_reply = r.json()["choices"][0]["message"]["content"].strip()
-                    except Exception as exc:
-                        ws.send(json.dumps({"type": "ai_end", "error": str(exc)}))
-                        continue
-
-                    history.append({"role": "user", "content": user_text})
-                    history.append({"role": "assistant", "content": raw_reply})
-
-                    segs = _parse_segments(raw_reply)
-                    ws.send(json.dumps({"type": "ai_deep_done", "text": raw_reply}))
-                    for emo, spoken in segs:
-                        tts = _synthesize_tts(tts_url, spoken, emo)
-                        if tts:
-                            wav_bytes, dur = tts
-                            ws.send(
-                                json.dumps(
-                                    {
-                                        "type": "tts_audio",
-                                        "audio_b64": base64.b64encode(wav_bytes).decode("ascii"),
-                                        "audio_format": "wav",
-                                        "duration": dur,
-                                        "emotion": emo,
-                                        "text": spoken,
-                                        "pause_after": 0.15,
-                                    }
-                                )
-                            )
-                    ws.send(json.dumps({"type": "ai_end"}))
+                    if user_text:
+                        inbox.put(user_text)
                 elif mtype == "ping":
                     ws.send(json.dumps({"type": "pong"}))
         except ConnectionClosed:
             pass
+        finally:
+            stop_ev.set()
+            with clients_lock:
+                if inbox in client_queues:
+                    client_queues.remove(inbox)
         return ""
 
     return app

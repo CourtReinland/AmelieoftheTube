@@ -29,6 +29,9 @@ echo "[Amelie] Starting Tier 1 Sensor Bridge (:8016)..."
 echo "[Amelie] Starting Tier 1 Stage Gateway (:53000)..."
 "$ROOT/envs/brain/bin/python" "$ROOT/servers/tier1-gateway/server.py" --host 127.0.0.1 --port 53000 --model gemma3:4b >"$ROOT/logs/tier1-gateway.log" 2>&1 &
 
+echo "[Amelie] Starting Tier 1 Voice Activation Daemon (:8017)..."
+"$ROOT/envs/brain/bin/python" "$ROOT/servers/tier1-voice/server.py" --host 127.0.0.1 --port 8017 --gateway-url http://127.0.0.1:53000 >"$ROOT/logs/tier1-voice.log" 2>&1 &
+
 echo "[Amelie] Starting Amelie Brain (:5201)..."
 cd "$ROOT/brain"
 exec "$ROOT/envs/brain/bin/python" webui.py
